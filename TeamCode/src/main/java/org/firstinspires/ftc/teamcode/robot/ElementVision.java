@@ -2,6 +2,8 @@ package org.firstinspires.ftc.teamcode.robot;
 
 import android.content.res.AssetManager;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.util.Size;
 
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
@@ -18,7 +20,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 //HEY experimental class
@@ -30,11 +35,11 @@ public class ElementVision implements VisionProcessor {
     private static final int IMAGE_WIDTH = 640;
     private static final int IMAGE_HEIGHT = 480;
     private static final double HORIZONTAL_FOV_DEGREES = 48.8; // only used for a webcam the SDK has no lens numbers for
-    private static final double BALL_DIAMETER_INCHES = 2.8;
     private static final float MIN_CONFIDENCE = 0.45f;
     private static final double STALE_SECONDS = 0.5;
     private static final int MODEL_SIZE = 320; // the model takes a 320 x 320 picture
     private static final String[] COLOR_NAMES = {"Yellow", "Red", "Blue"}; // the model's Pollen, RedNectar, BlueNectar
+    private static final double[] DIAMETER_INCHES = {2.8, 3.6, 3.6};        // POLLEN is smaller than NECTAR
 
     private final Interpreter model;
     private final ByteBuffer modelInput = ByteBuffer.allocateDirect(MODEL_SIZE * MODEL_SIZE * 3).order(ByteOrder.nativeOrder());
@@ -45,6 +50,7 @@ public class ElementVision implements VisionProcessor {
     private final Map<Integer, Object> modelOutputs = new HashMap<>();
     private final Mat rgb = new Mat();
     private final Mat small = new Mat();
+    private final Paint paint = new Paint();
     private VisionPortal visionPortal;
 
     private double focalLengthPixels;
@@ -62,6 +68,7 @@ public class ElementVision implements VisionProcessor {
         modelOutputs.put(outputNamed(":1"), scores);
         modelOutputs.put(outputNamed(":2"), classes);
         modelOutputs.put(outputNamed(":3"), boxes);
+        paint.setStyle(Paint.Style.STROKE);
 
         visionPortal = new VisionPortal.Builder()
                 .setCamera(logitech)
@@ -132,15 +139,17 @@ public class ElementVision implements VisionProcessor {
 
     @Override
     public Object processFrame(Mat frame, long captureTimeNanos) {
+        List<float[]> seenBoxes = new ArrayList<>();
         try {
-            latest = findNearest(frame);
+            latest = findNearest(frame, seenBoxes);
         } catch (RuntimeException e) {
             latest = null; // an error thrown from here would stop the OpMode
         }
-        return null;
+        return seenBoxes; // handed to onDrawFrame
     }
 
-    private double[] findNearest(Mat frame) {
+    /** Also fills seenBoxes with every ball's box, the nearest ball's first. */
+    private double[] findNearest(Mat frame, List<float[]> seenBoxes) {
         if (frame.channels() == 4) {
             Imgproc.cvtColor(frame, rgb, Imgproc.COLOR_RGBA2RGB);
         } else {
@@ -162,9 +171,11 @@ public class ElementVision implements VisionProcessor {
             double middleX = (box[1] + box[3]) / 2.0 * frame.cols();
             // The larger of width and height, in case part of the ball is hidden
             double sizePixels = Math.max((box[3] - box[1]) * frame.cols(), (box[2] - box[0]) * frame.rows());
-            double distance = distanceInches(sizePixels, focalLengthPixels);
+            double distance = distanceInches(DIAMETER_INCHES[color], sizePixels, focalLengthPixels);
+            seenBoxes.add(box.clone());
             if (nearest == null || distance < nearest[1]) {
                 nearest = new double[] {angleDegrees(middleX, centerX, focalLengthPixels), distance, color, System.nanoTime()};
+                Collections.swap(seenBoxes, 0, seenBoxes.size() - 1);
             }
         }
         return nearest;
@@ -175,12 +186,23 @@ public class ElementVision implements VisionProcessor {
     }
 
     /** A ball that looks half as big is twice as far away. */
-    static double distanceInches(double sizePixels, double focalLengthPixels) {
-        return BALL_DIAMETER_INCHES * focalLengthPixels / sizePixels;
+    static double distanceInches(double diameterInches, double sizePixels, double focalLengthPixels) {
+        return diameterInches * focalLengthPixels / sizePixels;
     }
 
+    /** Draws a box on every ball in the camera preview. The one it would drive to is pink, the rest green. */
     @Override
     public void onDrawFrame(Canvas canvas, int width, int height, float scale, float density, Object context) {
+        if (!(context instanceof List)) {
+            return;
+        }
+        List<?> seenBoxes = (List<?>) context;
+        paint.setStrokeWidth(3 * density);
+        for (int i = 0; i < seenBoxes.size(); i++) {
+            float[] box = (float[]) seenBoxes.get(i);
+            paint.setColor(i == 0 ? Color.MAGENTA : Color.GREEN);
+            canvas.drawRect(box[1] * width, box[0] * height, box[3] * width, box[2] * height, paint);
+        }
     }
 
     private int outputNamed(String ending) {
