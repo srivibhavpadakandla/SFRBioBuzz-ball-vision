@@ -2,7 +2,7 @@
 
 This branch adds a camera-guided autonomous, a driver assist, test OpModes and a simulator to the team's robot code. The FTC SDK's own readme follows at the bottom, unchanged.
 
-**Status: nothing here has run on the robot.** It builds, its 51 unit tests pass, and it has been played in a simulator whose physics and timings are partly guesses. The vision OpModes are named "(untested)" for that reason. The ball detector is FTC 8565's trained model, unchanged. On 19,268 pictures from another team's robot camera it found 81% of the pollen, but it has not been checked through our own camera.
+**Status: nothing here has run on the robot.** It builds, its 51 unit tests pass, and it has been played in a simulator whose physics and timings are partly guesses. The vision OpModes are named "(untested)" for that reason. The ball detector is FTC 8565's trained model, unchanged. On 3,340 pictures from another team's robot camera it found 85% of the pollen, but it has not been checked through our own camera.
 
 ## What it does
 
@@ -93,22 +93,22 @@ The autos and teleop also show and save seconds spent on find, drive, intake, re
 
 ### Measured here
 
-Scored on BlueDarkUP's [FTC-BioBuzz](https://universe.roboflow.com/bluedarkup/ftc-biobuzz-6vjbl) set (v1, MIT licence): 19,268 labelled frames from another team's robot camera on a different field, which were not in the model's training. Confidence 0.45, as on the robot. A box counts as right when it overlaps a labelled ball of the same colour by half or more.
+Scored on BlueDarkUP's [FTC-BioBuzz](https://universe.roboflow.com/bluedarkup/ftc-biobuzz-6vjbl) set (v1, MIT licence): 3,340 labelled frames from another team's robot camera on a different field, which were not in the model's training. The set's other 15,928 files are altered copies of these frames, so they are left out. Confidence 0.45, as on the robot. A box counts as right when it overlaps a labelled ball of the same colour by half or more.
 
 | Ball | Real balls | Found | Boxes that were right |
 |---|---|---|---|
-| Pollen | 97,667 | 81% | 95% |
-| Red nectar | 19,348 | 69% | 99% |
-| Blue nectar | 14,593 | 85% | 96% |
+| Pollen | 17,675 | 85% | 97% |
+| Red nectar | 3,435 | 72% | 99% |
+| Blue nectar | 2,661 | 89% | 97% |
 
 Pollen found, by how big the ball looks in the 320 px frame the model sees:
 
 | Ball size | Pollen found |
 |---|---|
-| Over 45 px (close) | 95% |
-| 28 to 45 px | 92% |
-| 18 to 28 px | 82% |
-| Under 18 px (far) | 47% |
+| Over 45 px (close) | 98% |
+| 28 to 45 px | 96% |
+| 18 to 28 px | 88% |
+| Under 18 px (far) | 52% |
 
 What this means for the auto: it rarely chases something that is not a ball, it is reliable on close and mid-range balls, and it misses about half of the far ones until the robot gets closer.
 
@@ -141,7 +141,7 @@ All in `BallVisionConfig`.
 
 - **The park flower pickup point is 0.16 in inside the path planner's keep-out around the flower.** `Full Auto` drives to the same point, so if that collects from the park flower, the vision auto will too. If it does not, neither does.
 - **The time plan is guessed**, as above. Too optimistic and the robot will not park; too cautious and it skips the flower.
-- **The robot's corners reach further than the planner's 12 in margin** (about 16.3 in from centre), so it can clip the hive wall when a ball sits close to it.
+- **The robot's corners reach further than the planner's 12 in margin** (about 14.0 in from centre), so it can clip the hive wall when a ball sits close to it.
 - **The model's accuracy is measured on another team's camera, not ours**, and the simulator's camera is pretend. How well it finds balls through our webcam is still unknown.
 
 ## Changes to existing team files
