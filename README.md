@@ -2,7 +2,7 @@
 
 This branch adds a camera-guided autonomous, a driver assist, test OpModes and a simulator to the team's robot code. The FTC SDK's own readme follows at the bottom, unchanged.
 
-**Status: nothing here has run on the robot.** It builds, its 51 unit tests pass, and it has been played in a simulator whose physics and timings are partly guesses. The vision OpModes are named "(untested)" for that reason. The ball detector is another team's model, not yet trained on our own pictures.
+**Status: nothing here has run on the robot.** It builds, its 51 unit tests pass, and it has been played in a simulator whose physics and timings are partly guesses. The vision OpModes are named "(untested)" for that reason. The ball detector is FTC 8565's trained model, unchanged. On 19,268 pictures from another team's robot camera it found 81% of the pollen, but it has not been checked through our own camera.
 
 ## What it does
 
@@ -89,7 +89,32 @@ The autos and teleop also show and save seconds spent on find, drive, intake, re
 
 ## The model
 
-`TeamCode/src/main/assets/ball_model/model.tflite` is FTC 8565's `replitedet-s0p5` detector (Apache 2.0, licence alongside), unchanged. It has not been checked on pictures from our camera. To train it on our own:
+`TeamCode/src/main/assets/ball_model/model.tflite` is FTC 8565's [`replitedet-s0p5`](https://huggingface.co/ftc8565/replitedet-s0p5) detector (Apache 2.0, licence alongside). The file is byte-for-byte the published one. 8565 trained it on their own photos of pollen and nectar plus rendered BIOBUZZ scenes; their model card has the details.
+
+### Measured here
+
+Scored on BlueDarkUP's [FTC-BioBuzz](https://universe.roboflow.com/bluedarkup/ftc-biobuzz-6vjbl) set (v1, MIT licence): 19,268 labelled frames from another team's robot camera on a different field, which were not in the model's training. Confidence 0.45, as on the robot. A box counts as right when it overlaps a labelled ball of the same colour by half or more.
+
+| Ball | Real balls | Found | Boxes that were right |
+|---|---|---|---|
+| Pollen | 97,667 | 81% | 95% |
+| Red nectar | 19,348 | 69% | 99% |
+| Blue nectar | 14,593 | 85% | 96% |
+
+Pollen found, by how big the ball looks in the 320 px frame the model sees:
+
+| Ball size | Pollen found |
+|---|---|
+| Over 45 px (close) | 95% |
+| 28 to 45 px | 92% |
+| 18 to 28 px | 82% |
+| Under 18 px (far) | 47% |
+
+What this means for the auto: it rarely chases something that is not a ball, it is reliable on close and mid-range balls, and it misses about half of the far ones until the robot gets closer.
+
+Limits of this measurement: the frames are consecutive video from one camera on one field, and Roboflow stretched them from 16:9 to square. Two smaller sets of phone photos from other fields scored lower (pollen found 74% and 63%), but their labels are loose or missing in places, so those numbers understate the model. None of this is our camera at our height.
+
+### Training it on our own pictures
 
 1. Save photos with A in `Ball Vision Test`, across the field and in venue lighting.
 2. `pull_from_robot.sh` copies them to a computer.
@@ -117,7 +142,7 @@ All in `BallVisionConfig`.
 - **The park flower pickup point is 0.16 in inside the path planner's keep-out around the flower.** `Full Auto` drives to the same point, so if that collects from the park flower, the vision auto will too. If it does not, neither does.
 - **The time plan is guessed**, as above. Too optimistic and the robot will not park; too cautious and it skips the flower.
 - **The robot's corners reach further than the planner's 12 in margin** (about 16.3 in from centre), so it can clip the hive wall when a ball sits close to it.
-- **The simulator's camera is pretend**, so nothing is known yet about how well the model finds balls on our field.
+- **The model's accuracy is measured on another team's camera, not ours**, and the simulator's camera is pretend. How well it finds balls through our webcam is still unknown.
 
 ## Changes to existing team files
 
