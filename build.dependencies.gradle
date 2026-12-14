@@ -29,6 +29,9 @@ dependencies {
     implementation 'com.pedropathing.ivy:pedro:1.1.1'
     implementation 'com.pedropathing:tuning:1.0.3'
 
+    // Runs the ball detector in TeamCode/src/main/assets/ball_model
+    implementation 'org.tensorflow:tensorflow-lite:2.16.1'
+
     testImplementation "junit:junit:4.13.2"
     testImplementation 'org.mockito:mockito-core:5.25.0'
 }

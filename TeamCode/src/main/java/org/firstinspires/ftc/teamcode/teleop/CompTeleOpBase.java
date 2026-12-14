@@ -2,9 +2,12 @@ package org.firstinspires.ftc.teamcode.teleop;
 
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.teamcode.robot.BallVision;
+import org.firstinspires.ftc.teamcode.robot.BallVisionConfig;
 import org.firstinspires.ftc.teamcode.robot.Drivetrain;
 import org.firstinspires.ftc.teamcode.robot.Gate;
 import org.firstinspires.ftc.teamcode.robot.Intake;
@@ -17,6 +20,10 @@ import org.firstinspires.ftc.teamcode.robot.ShooterConfig;
 import org.firstinspires.ftc.teamcode.robot.Storage;
 import org.firstinspires.ftc.teamcode.robot.Trigger;
 import org.firstinspires.ftc.teamcode.robot.Turret;
+import org.firstinspires.ftc.teamcode.robot.helperClasses.BallAssist;
+import org.firstinspires.ftc.teamcode.robot.helperClasses.BallMap;
+import org.firstinspires.ftc.teamcode.robot.helperClasses.CycleTimer;
+import org.firstinspires.ftc.teamcode.robot.helperClasses.ResultLog;
 
 import bass.BassPlanner;
 import bass.config.Configuration;
@@ -48,6 +55,11 @@ public abstract class CompTeleOpBase extends OpMode {
     private ShooterConfig shooterConfig;
     private Lights lights;
     private Storage storage;
+    private BallVision ballVision; // null when TELEOP_ASSIST is off
+    private int assistBallId = -1;
+    private BallMap.Ball pickupGoal; // the ball the robot is driving itself to, or null
+    private final ElapsedTime sincePickupPath = new ElapsedTime();
+    private final CycleTimer cycle = new CycleTimer();
     private final DataStorage dataStorage = new DataStorage();
     public static String selectedElement = POLLEN;
     private boolean lastTurretModeButton;
@@ -84,6 +96,9 @@ public abstract class CompTeleOpBase extends OpMode {
         }
         storage.setAmt(dataStorage.getStorageCount());
         planner = new BassPlanner(configuration);
+        if (BallVisionConfig.TELEOP_ASSIST) {
+            ballVision = new BallVision(hardwareMap, "teleop" + allianceColor);
+        }
         telemetry.addLine("Initialized");
         telemetry.update();
     }
@@ -122,8 +137,12 @@ public abstract class CompTeleOpBase extends OpMode {
         updateGamepadReads();
 
         storage.readBeamBreaks();
+        // Driving with any ball on board counts as "return", and holding the line-up bumper as "find"
+        cycle.update(CycleTimer.stageFor(gamepad2.right_trigger > 0.1,
+                gamepad1.left_trigger_pressed || pickupGoal != null, gamepad1.right_bumper,
+                storage.getAmt() > 0), runtime.seconds());
 
-
+        telemetry.addData("Cycle", cycle.summary());
         telemetry.addData("Run time", runtime.toString());
         //telemetry.addData("Turret pos", robot.turretServo.getPosition());
         telemetry.addData("Turret mode", manualTurret ? "MANUAL" : "AUTO");
@@ -141,6 +160,82 @@ public abstract class CompTeleOpBase extends OpMode {
         trigger.stopFiring();
         gate.close();
         intake.retractRamp();
+        if (ballVision != null) {
+            ballVision.close();
+        }
+        ResultLog results = new ResultLog("cycle_teleop" + allianceColor);
+        results.add("cycle", cycle.summary());
+        results.close();
+    }
+
+    /** Looks for balls while either assist button on gamepad 1 is held. */
+    private void updateBallVision() {
+        if (gamepad1.right_bumper || gamepad1.right_trigger > 0.5) {
+            ballVision.look();
+        } else {
+            ballVision.pause();
+            assistBallId = -1;
+        }
+        Pose pose = drivetrain.follower.pose();
+        ballVision.update(pose.x(), pose.y(), drivetrain.getRobotHeading(),
+                drivetrain.getRobotAngularVelocity(), storage.getAmt(), null);
+        telemetry.addData("Ball assist (RB turn, RT drive)", ballVision.getStatus());
+    }
+
+    /** The nearest ball in front of the robot, staying with the same one from loop to loop. */
+    private BallMap.Ball ballInFront() {
+        Pose pose = drivetrain.follower.pose();
+        BallMap.Ball ball = BallAssist.choose(ballVision.balls(), pose.x(), pose.y(),
+                drivetrain.getRobotHeading(), assistBallId, BallVisionConfig.ASSIST_WIDEST_BEARING);
+        if (ball != null && ball.id != assistBallId) {
+            assistBallId = ball.id;
+            ballVision.note("assist", ball.x, ball.y, "", true);
+        }
+        return ball;
+    }
+
+    /** While the right bumper is held, turns toward the ball in front unless the driver is turning. */
+    private double assistYaw(double driverYaw) {
+        BallMap.Ball ball = gamepad1.right_bumper && driverYaw == 0.0 ? ballInFront() : null;
+        if (ball == null) {
+            return driverYaw;
+        }
+        Pose pose = drivetrain.follower.pose();
+        return BallAssist.turnPower(BallAssist.bearing(ball, pose.x(), pose.y(), drivetrain.getRobotHeading()),
+                BallVisionConfig.ASSIST_POWER_PER_DEGREE, BallVisionConfig.ASSIST_MAX_POWER);
+    }
+
+    /**
+     * While the right trigger is held, drives to the ball in front with the intake on.
+     * Stops when the trigger is let go, the robot is full, or the driver moves a stick.
+     * @return true while the robot is driving itself
+     */
+    private boolean driveToBall(boolean sticksMoved) {
+        boolean wanted = gamepad1.right_trigger > 0.5 && !sticksMoved
+                && storage.getAmt() < BallVisionConfig.CAPACITY;
+        BallMap.Ball ball = wanted ? ballInFront() : null;
+        if (ball == null) {
+            if (pickupGoal != null) {
+                drivetrain.follower.stop();
+                pickupGoal = null;
+            }
+            return false;
+        }
+        boolean moved = pickupGoal == null || pickupGoal.id != ball.id
+                || Math.hypot(ball.x - pickupGoal.x, ball.y - pickupGoal.y) > BallVisionConfig.RETARGET_DISTANCE;
+        if (moved && sincePickupPath.seconds() > BallVisionConfig.RETARGET_SECONDS) {
+            sincePickupPath.reset();
+            Pose pose = drivetrain.follower.pose();
+            double[] spot = BallAssist.intakeSpot(ball, pose.x(), pose.y(), BallVisionConfig.INTAKE_REACH);
+            Pose goal = poseFactory.of(spot[0], spot[1], spot[2]);
+            Path path = drivetrain.bassToPath(pose, goal, planner);
+            if (path != null) {
+                drivetrain.follower.follow(path.linear(pose, goal));
+                pickupGoal = ball;
+                ballVision.note("drive to ball", ball.x, ball.y, "", false);
+            }
+        }
+        return pickupGoal != null;
     }
 
     public static double applyDeadband(double value) {
@@ -153,7 +248,14 @@ public abstract class CompTeleOpBase extends OpMode {
     private void updateGamepadReads() {
         double axial = applyDeadband(-gamepad1.left_stick_y);
         double lateral = applyDeadband(gamepad1.left_stick_x);
-        double yaw = applyDeadband(gamepad1.right_stick_x);
+        double driverYaw = applyDeadband(gamepad1.right_stick_x);
+        double yaw = driverYaw;
+        boolean pickingUp = false;
+        if (ballVision != null) {
+            updateBallVision();
+            pickingUp = driveToBall(axial != 0.0 || lateral != 0.0 || driverYaw != 0.0);
+            yaw = pickingUp ? 0.0 : assistYaw(driverYaw);
+        }
 
         drivetrain.drive(axial, lateral, yaw);
 
@@ -183,7 +285,7 @@ public abstract class CompTeleOpBase extends OpMode {
         } else {
             trigger.stopFiring();
         }
-        intake.updateIntake(feeding, gamepad1.left_trigger_pressed || fireRequested, gamepad1.x);
+        intake.updateIntake(feeding, gamepad1.left_trigger_pressed || fireRequested || pickingUp, gamepad1.x);
 
         boolean turretModePressed = gamepad2.back && !lastTurretModeButton;
         if (turretModePressed) {

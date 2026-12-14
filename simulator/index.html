@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ball vision simulator</title>
+<meta name="claude:search" content="FTC BIOBUZZ robot simulator: ball-finding camera, vision auto and teleop assists on a top-down field, using the robot's CAD measurements.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>Ball vision simulator <span>BIOBUZZ</span></h1>
+  <div class="seg" role="group" aria-label="What to run">
+    <button type="button" data-mode="auto" aria-pressed="true">Auto</button>
+    <button type="button" data-mode="teleop" aria-pressed="false">Drive it</button>
+  </div>
+  <div class="seg" role="group" aria-label="Alliance">
+    <button type="button" data-alliance="RED" aria-pressed="true">Red</button>
+    <button type="button" data-alliance="BLUE" aria-pressed="false">Blue</button>
+  </div>
+  <label class="pick">Balls <select id="scenario"></select></label>
+  <label class="pick">Layout no. <input id="seed" type="number" min="1" max="9999" value="1" inputmode="numeric"></label>
+  <div class="spacer"></div>
+  <label class="pick">Speed
+    <select id="speed">
+      <option value="0.25">&frac14;&times;</option>
+      <option value="1" selected>1&times;</option>
+      <option value="4">4&times;</option>
+      <option value="16">16&times;</option>
+    </select>
+  </label>
+  <button type="button" id="play" class="primary">Pause</button>
+  <button type="button" id="restart">Restart</button>
+</header>
+
+<main>
+  <section class="stage" aria-label="Field">
+    <canvas id="field" aria-label="Top-down view of the field. Click to add a ball, click a ball to remove it."></canvas>
+    <p id="scenarioAbout" class="caption"></p>
+    <div id="keys" class="keys" hidden>
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive</span>
+      <span><kbd>Q</kbd><kbd>E</kbd> turn</span>
+      <span><kbd>Shift</kbd> turn to a ball</span>
+      <span><kbd>Space</kbd> drive to a ball</span>
+      <span><kbd>F</kbd> intake</span>
+      <span><kbd>G</kbd> fire</span>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="tiles" aria-live="off">
+      <div class="tile"><span class="k">Time</span><span class="v" id="time">0.0</span><span class="u" id="timeOf">of 30 s</span></div>
+      <div class="tile"><span class="k">Scored</span><span class="v" id="scored">0</span><span class="u" id="shots">0 shots</span></div>
+      <div class="tile"><span class="k">Holding</span><span class="v" id="holding">0</span><span class="u">of 4</span></div>
+      <div class="tile wide"><span class="k">The robot is</span><span class="doing" id="doing">waiting</span><span class="u" id="camera">camera paused</span></div>
+    </section>
+
+    <ul class="checks" id="checks" aria-label="Rule checks"></ul>
+
+    <section class="panel">
+      <h2>What the camera sees</h2>
+      <canvas id="cameraView" aria-label="The camera's picture with a box round each thing the model reports"></canvas>
+      <p class="note">Green box: the code used it. Red box: the code threw it out, with the reason. Boxes lag the balls by the time the model takes.</p>
+      <div class="row">
+        <button type="button" id="calibrate">Calibrate the tilt</button>
+        <button type="button" id="applyAim" hidden>Type that into the code</button>
+      </div>
+      <p class="note" id="aim" aria-live="polite"></p>
+    </section>
+
+    <section class="panel">
+      <h2>What happened</h2>
+      <ol id="log" class="log" aria-live="off"></ol>
+    </section>
+
+    <section class="panel">
+      <h2>Play many matches</h2>
+      <p class="note">Plays whole autos without drawing them, each with a different ball layout, using the settings below. Change a setting, run again, and compare the rows.</p>
+      <div class="row">
+        <button type="button" id="many" class="primary">Play 100 autos</button>
+        <button type="button" id="clearMany">Clear the table</button>
+        <span id="manyProgress" class="note" aria-live="polite"></span>
+      </div>
+      <div class="scroll">
+        <table id="manyTable">
+          <thead><tr><th scope="col">Settings</th><th scope="col">Autos</th><th scope="col">Scored (low&ndash;high)</th><th scope="col">Picked up by sight</th><th scope="col">From the garden</th><th scope="col">Gave up on</th><th scope="col">Parked</th><th scope="col">Crossed the line</th><th scope="col">Touched their balls</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Show on the field</h2>
+      <div class="toggles">
+        <label><input type="checkbox" data-show="keepOut" checked> Planner keep-out zones</label>
+        <label><input type="checkbox" data-show="view" checked> What the camera can see</label>
+        <label><input type="checkbox" data-show="known" checked> Balls the code knows about</label>
+        <label><input type="checkbox" data-show="path" checked> Path being driven</label>
+      </div>
+      <div class="row"><button type="button" id="clearBalls">Remove the balls I placed</button><button type="button" id="resetSettings">Put every setting back</button></div>
+    </section>
+
+    <div id="settings"></div>
+
+    <details class="group">
+      <summary>What is real here and what is guessed</summary>
+      <ul class="plain">
+        <li><b>Real:</b> the robot&rsquo;s size, intake and turret positions (from your CAD), the field positions, start, shooting, garden and park spots (from your AutoBase), and your tuned top speeds.</li>
+        <li><b>Copied:</b> the ball-finding maths, the ball map, the route choice, the time budget, the auto&rsquo;s steps and the teleop assists are JavaScript copies of the Java, checked against the Java on 366 recorded cases.</li>
+        <li><b>Stand-in:</b> the path planner. Your Bass planner isn&rsquo;t in the repository, so this one keeps the robot&rsquo;s centre out of each obstacle grown by its margin. The real one may differ.</li>
+        <li><b>Guessed:</b> how the intake, shooter, garden and ball physics behave, how fast the robot turns, and how often the model finds a ball. Those are the sliders.</li>
+      </ul>
+    </details>
+  </aside>
+</main>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,8 +1,5 @@
 package org.firstinspires.ftc.teamcode.auto;
 
-import static com.pedropathing.ivy.commands.Commands.waitMs;
-import static com.pedropathing.ivy.groups.Groups.sequential;
-
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.ivy.Command;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
@@ -19,35 +16,6 @@ public class FullAutoBlue extends AutoBase {
 
     @Override
     protected Command autoRoutine() {
-        return sequential(
-                //shoot preload
-                toGardenSideShootInside(),
-                shootCycle(),
-
-                //get garden
-                getGardenUntilFull(),
-
-                //shoot the garden load
-                toParkSideShootOutside(),
-                shootCycle(),
-
-                //get park flower
-                getParkFlowerUntilFull(),
-
-                //shoot park flower load
-                toParkSideShootInside(),
-                shootCycle(),
-
-                //get the garden flower
-                getGardenFlowerUntilFull(),
-
-                //to garden side to shoot garden flower load
-                toGardenSideShootInside(),
-                shootCycle(),
-
-                //park to bottom
-                toParkBottom(),
-                end()
-        );
+        return Baseline.routine(this);
     }
 }
