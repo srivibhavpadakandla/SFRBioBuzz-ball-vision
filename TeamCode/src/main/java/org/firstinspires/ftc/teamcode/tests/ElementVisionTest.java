@@ -1,0 +1,263 @@
+package org.firstinspires.ftc.teamcode.tests;
+
+import com.pedropathing.api.Paths;
+import com.pedropathing.api.PoseFactory;
+import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Pose;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.teamcode.robot.Drivetrain;
+import org.firstinspires.ftc.teamcode.robot.ElementVision;
+import org.firstinspires.ftc.teamcode.robot.Gate;
+import org.firstinspires.ftc.teamcode.robot.Intake;
+import org.firstinspires.ftc.teamcode.robot.RobotConfig;
+import org.firstinspires.ftc.teamcode.robot.RobotHardware;
+
+/**
+ * Shows the nearest ball's angle and distance, from init on. After start, hold A: the robot turns on the
+ * spot until the camera sees a ball (one full turn at most), then Pedro drives to it. Let go of A, or move
+ * a stick, to take over. Everything is slow on purpose.
+ * The intake runs while Pedro drives to a ball and while a ball is close, then stays on for a moment,
+ * because a ball about to be picked up is under the camera and out of its view. The flower ramp stays
+ * up and the pollen gate stays shut.
+ * Nothing on the robot can see another robot. If Pedro is driving and the robot is not moving, something
+ * is in the way, so it stops and waits for A to be let go.
+ * Needs the drive motors, the Pinpoint, the "logitech" webcam, the intake and trigger motors, the pollen
+ * gate and the flower ramp servos.
+ */
+@TeleOp(name = "Element Vision Test", group = "Tests")
+public class ElementVisionTest extends OpMode {
+    // Where things are on the robot, in inches ahead of its centre. The intake is from the CAD. The camera
+    // is the mount the CAD suggests; measure the real one. Both are taken to be on the centre line.
+    static final double CAMERA_FORWARD_INCHES = 10;
+    static final double INTAKE_FORWARD_INCHES = 7.6;
+    static final double DRIVE_PAST_INCHES = 4; // the intake roller goes this far past the ball
+
+    private static final double BALL_SPEED_INCHES_PER_SECOND = 10; // Pedro's top speed here; flat out is about 72
+    private static final double STICK_SCALE = 0.35; // full stick gives this much power
+    private static final double SEARCH_TURN_POWER = 0.25; // turning on the spot to look for a ball
+    private static final double FULL_TURN_DEGREES = 360;
+    private static final double STEADY_SECONDS = 0.5; // stand still with the ball in view this long before driving
+    private static final double FLICKER_SECONDS = 0.3; // a ball missing for less than this is still there
+    static final double PICKUP_INCHES = 18; // a ball this close to the camera is about to go under it
+    static final double INTAKE_KEEP_ON_SECONDS = 2; // how long the intake stays on after its last reason to run
+    static final double MOVING_INCHES_PER_SECOND = 2; // slower than this counts as standing still
+    static final double BLOCKED_SECONDS = 1; // standing still this long while Pedro drives means blocked
+    private static final double NEARLY_THERE_INCHES = 4; // slowing down at the end of the path is not blocked
+
+    private final PoseFactory poseFactory = PoseFactory.degrees();
+    private final RobotHardware robot = new RobotHardware();
+    private final ElapsedTime clock = new ElapsedTime();
+    private Drivetrain drivetrain;
+    private ElementVision vision;
+    private Intake intake;
+    private Gate gate;
+    private Double usualMaxVelocity; // Pedro's own limit, put back in stop()
+    private double intakeOffSeconds = 0;
+    private double ballSeenSinceSeconds = Double.NaN;
+    private double ballLastSeenSeconds = Double.NEGATIVE_INFINITY;
+    private double searchHeadingRadians = Double.NaN; // the heading at the last loop of this search
+    private double searchTurnedDegrees = 0;
+    private double lastMovingSeconds = 0;
+    private boolean blocked = false; // until A is let go
+
+    @Override
+    public void init() {
+        robot.initLogitech(hardwareMap);
+        robot.initIntakeTrigger(hardwareMap);
+        robot.initFlowerRamp(hardwareMap);
+        drivetrain = new Drivetrain(hardwareMap); // Pedro is the only thing that powers the drive motors
+        // The limit lives in the team's shared Pedro settings, so stop() puts the old value back.
+        usualMaxVelocity = Constants.foresightConfig.maxVelocityConstraint.get();
+        Constants.foresightConfig.maxVelocityConstraint.set(BALL_SPEED_INCHES_PER_SECOND);
+        intake = new Intake(robot.intakeMotor, robot.flowerRampServoLeft, robot.flowerRampServoRight);
+        gate = new Gate(robot.pollenGateServo, RobotConfig.POLLEN_GATE_OPEN_POS, RobotConfig.POLLEN_GATE_CLOSED_POS);
+        vision = new ElementVision(robot.logitech);
+        vision.beginAutoFind(); // on from init, so Camera Stream on the Driver Station shows the boxes
+    }
+
+    @Override
+    public void init_loop() {
+        vision.update();
+        showBall();
+    }
+
+    @Override
+    public void start() {
+        Drivetrain.follower.setPose(poseFactory.of(72, 72, 90));
+        intake.retractRamp(); // the flower ramp stays out of the way of the balls
+        gate.close();
+    }
+
+    @Override
+    public void loop() {
+        Follower follower = Drivetrain.follower;
+        vision.update();
+        follower.update();
+        gate.updateGate();
+        double now = clock.seconds();
+        double axial = applyDeadband(-gamepad1.left_stick_y);
+        double lateral = applyDeadband(gamepad1.left_stick_x);
+        double yaw = applyDeadband(gamepad1.right_stick_x);
+        boolean driverIsDriving = axial != 0.0 || lateral != 0.0 || yaw != 0.0;
+
+        stopIfTakenOverOrBlocked(follower, driverIsDriving, now);
+        String doing = "driving to the ball";
+        if (driverIsDriving || !gamepad1.a) {
+            resetSearch();
+            blocked = false;
+            drivetrain.simpleDrive(axial * STICK_SCALE, lateral * STICK_SCALE, yaw * STICK_SCALE);
+            doing = driverIsDriving ? "driver" : "waiting (hold A to find a ball)";
+        } else if (blocked) {
+            follower.manual(0, 0, 0);
+            doing = "BLOCKED: something is in the way (let go of A)";
+        } else if (!follower.isBusy()) {
+            doing = lookForBall(follower, now);
+        }
+        boolean intakeOn = runIntake(follower.isBusy(), now);
+
+        showBall();
+        telemetry.addData("doing", doing);
+        telemetry.addData("intake", intakeOn ? "on" : "off");
+    }
+
+    @Override
+    public void stop() {
+        if (usualMaxVelocity != null) {
+            Constants.foresightConfig.maxVelocityConstraint.set(usualMaxVelocity);
+        }
+        if (intake != null) {
+            intake.setIntakePower(0.0);
+        }
+        if (vision != null) {
+            vision.close();
+        }
+    }
+
+    /** Ends Pedro's drive when the driver takes over, or when the robot is being held still by something. */
+    private void stopIfTakenOverOrBlocked(Follower follower, boolean driverIsDriving, double now) {
+        if (!follower.isBusy()) {
+            return;
+        }
+        boolean nearlyThere = follower.remainingDistance() < NEARLY_THERE_INCHES;
+        lastMovingSeconds = lastMovingSeconds(lastMovingSeconds, now, follower.velocity().linSpeed(), nearlyThere);
+        if (isBlocked(lastMovingSeconds, now)) {
+            blocked = true;
+        }
+        if (blocked || !gamepad1.a || driverIsDriving) {
+            follower.stop();
+        }
+    }
+
+    /** A is held and Pedro is not driving: go to a ball in view, or turn on the spot to find one. */
+    private String lookForBall(Follower follower, double now) {
+        Pose here = follower.pose();
+        if (vision.elementDetected()) {
+            ballLastSeenSeconds = now;
+            if (Double.isNaN(ballSeenSinceSeconds)) {
+                ballSeenSinceSeconds = now;
+            }
+        }
+        if (now - ballLastSeenSeconds < FLICKER_SECONDS) {
+            // Stand still first, so the angle and distance are measured from where the robot really is.
+            follower.manual(0, 0, 0);
+            if (!vision.elementDetected() || now - ballSeenSinceSeconds < STEADY_SECONDS) {
+                return "ball in view, steadying";
+            }
+            Pose spot = pickupPose(here);
+            resetSearch();
+            lastMovingSeconds = now; // give it time to get going before calling it blocked
+            follower.follow(Paths.line(here, spot).linear(here, spot));
+            return "driving to the ball";
+        }
+        ballSeenSinceSeconds = Double.NaN;
+        if (!Double.isNaN(searchHeadingRadians)) {
+            searchTurnedDegrees += Math.abs(headingChangeDegrees(searchHeadingRadians, here.heading()));
+        }
+        searchHeadingRadians = here.heading();
+        if (searchTurnedDegrees >= FULL_TURN_DEGREES) {
+            follower.manual(0, 0, 0);
+            return "no ball in a full turn (let go of A to look again)";
+        }
+        follower.manual(0, 0, SEARCH_TURN_POWER);
+        return "turning to look for a ball";
+    }
+
+    private void resetSearch() {
+        ballSeenSinceSeconds = Double.NaN;
+        ballLastSeenSeconds = Double.NEGATIVE_INFINITY;
+        searchHeadingRadians = Double.NaN;
+        searchTurnedDegrees = 0;
+    }
+
+    /** Returns whether the intake is on. */
+    private boolean runIntake(boolean drivingToBall, double now) {
+        boolean ballIsClose = isCloseEnoughToPickUp(vision.elementDetected(), vision.getElementDistanceInches());
+        intakeOffSeconds = intakeOffSeconds(intakeOffSeconds, now, drivingToBall || ballIsClose);
+        boolean intakeOn = now < intakeOffSeconds;
+        intake.updateIntake(false, intakeOn, false);
+        return intakeOn;
+    }
+
+    private void showBall() {
+        telemetry.addData("ball", vision.elementDetected() ? vision.getElementColor() : "none");
+        telemetry.addData("tx (deg, + is right)", vision.getElementDeltaX());
+        telemetry.addData("distance (in)", vision.getElementDistanceInches());
+    }
+
+    /** Where the robot's centre should end up so that the intake has gone over the ball. */
+    private Pose pickupPose(Pose here) {
+        double[] spot = pickupSpot(here.x(), here.y(), here.heading(), vision.getElementDeltaX(),
+                vision.getElementDistanceInches());
+        return poseFactory.of(spot[0], spot[1], Math.toDegrees(spot[2]));
+    }
+
+    /**
+     * {x, y, heading} for the robot's centre that puts the intake DRIVE_PAST_INCHES beyond the ball, driving
+     * straight at it. The camera gives the angle and distance from itself, not from the robot's centre.
+     */
+    static double[] pickupSpot(double x, double y, double headingRadians, double txDegrees, double cameraToBallInches) {
+        double bearing = headingRadians - Math.toRadians(txDegrees); // headings grow to the left
+        double ballX = x + CAMERA_FORWARD_INCHES * Math.cos(headingRadians) + cameraToBallInches * Math.cos(bearing);
+        double ballY = y + CAMERA_FORWARD_INCHES * Math.sin(headingRadians) + cameraToBallInches * Math.sin(bearing);
+        double direction = Math.atan2(ballY - y, ballX - x);
+        double travel = Math.max(0, Math.hypot(ballX - x, ballY - y) - INTAKE_FORWARD_INCHES + DRIVE_PAST_INCHES);
+        return new double[] {x + travel * Math.cos(direction), y + travel * Math.sin(direction), direction};
+    }
+
+    /** How far the robot turned between two headings, in degrees from -180 to 180, the short way round. */
+    static double headingChangeDegrees(double fromRadians, double toRadians) {
+        double degrees = Math.toDegrees(toRadians - fromRadians) % 360;
+        if (degrees > 180) {
+            return degrees - 360;
+        }
+        return degrees <= -180 ? degrees + 360 : degrees;
+    }
+
+    /** True when the camera sees a ball near enough that it is about to go under the camera. */
+    static boolean isCloseEnoughToPickUp(boolean ballDetected, double distanceInches) {
+        return ballDetected && distanceInches <= PICKUP_INCHES;
+    }
+
+    /** When the intake should switch off: a moment after the last time there was a reason to run it. */
+    static double intakeOffSeconds(double currentOffSeconds, double nowSeconds, boolean hasReasonToRun) {
+        return hasReasonToRun ? nowSeconds + INTAKE_KEEP_ON_SECONDS : currentOffSeconds;
+    }
+
+    /** The last time the robot was moving, or was close enough to the end of its path to be slowing down. */
+    static double lastMovingSeconds(double previousSeconds, double nowSeconds, double inchesPerSecond, boolean nearlyThere) {
+        return inchesPerSecond >= MOVING_INCHES_PER_SECOND || nearlyThere ? nowSeconds : previousSeconds;
+    }
+
+    /** True when Pedro has been driving for a while and the robot has not moved. */
+    static boolean isBlocked(double lastMovingSeconds, double nowSeconds) {
+        return nowSeconds - lastMovingSeconds > BLOCKED_SECONDS;
+    }
+
+    private static double applyDeadband(double value) {
+        return Math.abs(value) < RobotConfig.STICK_DEADBAND ? 0.0 : value;
+    }
+}
