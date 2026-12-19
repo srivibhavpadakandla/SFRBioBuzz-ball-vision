@@ -7,6 +7,7 @@ import android.graphics.Paint;
 import android.util.Size;
 
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
 import org.firstinspires.ftc.robotcore.internal.camera.calibration.CameraCalibration;
@@ -54,6 +55,7 @@ public class ElementVision implements VisionProcessor {
     private final Mat small = new Mat();
     private final Paint paint = new Paint();
     private VisionPortal visionPortal;
+    private boolean closed = false; // only read or written while holding the model's lock
 
     private double focalLengthPixels;
     private double centerX;
@@ -120,14 +122,29 @@ public class ElementVision implements VisionProcessor {
         update();
     }
 
-    // Call when the OpMode is finished with this camera.
+    // Call when the OpMode is finished with this camera. Returns at once and shuts down in the background:
+    // closing a webcam can take over a second, and a stop() that slow is reported as "stuck in stop()".
     public void close() {
         autoFinding = false;
         targetVisible = false;
-        if (visionPortal != null) {
-            visionPortal.close();
-            visionPortal = null;
+        VisionPortal portal = visionPortal;
+        visionPortal = null;
+        if (portal == null) {
+            return;
         }
+        Thread closer = new Thread(() -> {
+            try {
+                portal.close();
+            } catch (RuntimeException e) {
+                RobotLog.ee("ElementVision", e, "closing the camera failed"); // uncaught, it would crash the app
+            }
+            synchronized (model) { // never while the model is in the middle of a frame
+                closed = true;
+                model.close();
+            }
+        }, "ElementVision close");
+        closer.setDaemon(true);
+        closer.start();
     }
 
     // ---- the camera calls these on its own thread ----
@@ -143,10 +160,15 @@ public class ElementVision implements VisionProcessor {
     @Override
     public Object processFrame(Mat frame, long captureTimeNanos) {
         List<float[]> seenBoxes = new ArrayList<>();
-        try {
-            latest = findNearest(frame, seenBoxes);
-        } catch (RuntimeException e) {
-            latest = null; // an error thrown from here would stop the OpMode
+        synchronized (model) {
+            if (closed) {
+                return seenBoxes;
+            }
+            try {
+                latest = findNearest(frame, seenBoxes);
+            } catch (RuntimeException e) {
+                latest = null; // an error thrown from here would stop the OpMode
+            }
         }
         return seenBoxes; // handed to onDrawFrame
     }
