@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.robot;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -30,6 +32,19 @@ public class ElementVisionMathTest {
 
         assertEquals(2 * near, far, 1e-9);
         assertEquals(71.95, far, 0.01);
+    }
+
+    @Test
+    public void aBallAcrossTheRoomIsBelievable() {
+        assertTrue(ElementVision.isBelievable(ElementVision.distanceInches(2.8, 32, FOCAL))); // about 72 in
+    }
+
+    @Test
+    public void aSpeckOrAnEmptyBoxIsNotABall() {
+        assertFalse(ElementVision.isBelievable(ElementVision.distanceInches(2.8, 5, FOCAL))); // about 460 in
+        assertFalse(ElementVision.isBelievable(ElementVision.distanceInches(2.8, 0, FOCAL))); // infinitely far
+        assertFalse(ElementVision.isBelievable(ElementVision.distanceInches(2.8, -3, FOCAL)));
+        assertFalse(ElementVision.isBelievable(Double.NaN));
     }
 
     @Test

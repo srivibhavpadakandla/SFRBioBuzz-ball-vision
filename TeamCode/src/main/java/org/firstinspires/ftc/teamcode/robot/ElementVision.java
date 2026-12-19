@@ -39,6 +39,8 @@ public class ElementVision implements VisionProcessor {
     private static final double HORIZONTAL_FOV_DEGREES = 48.8; // only used for a webcam the SDK has no lens numbers for
     private static final float MIN_CONFIDENCE = 0.45f;
     private static final double STALE_SECONDS = 0.5;
+    private static final double MAX_DISTANCE_INCHES = 96; // a box so small it works out farther than this is not trusted
+    private static final long LAST_CLOSE_WAIT_MILLISECONDS = 2000;
     private static final int MODEL_SIZE = 320; // the model takes a 320 x 320 picture
     private static final String[] COLOR_NAMES = {"Yellow", "Red", "Blue"}; // the model's Pollen, RedNectar, BlueNectar
     private static final double[] DIAMETER_INCHES = {2.8, 3.6, 3.6};        // POLLEN is smaller than NECTAR
@@ -55,6 +57,8 @@ public class ElementVision implements VisionProcessor {
     private final Paint paint = new Paint();
     private VisionPortal visionPortal;
     private boolean closed = false; // only read or written while holding the model's lock
+    private boolean modelErrorLogged = false;
+    private static volatile Thread lastClose; // the camera of the OpMode before this one, still shutting
 
     private double focalLengthPixels;
     private double centerX;
@@ -67,6 +71,7 @@ public class ElementVision implements VisionProcessor {
     private String detectedColor = "None";
 
     public ElementVision(WebcamName logitech) {
+        waitForLastClose();
         model = new Interpreter(readModel(), new Interpreter.Options().setNumThreads(2));
         modelOutputs.put(outputNamed(":1"), scores);
         modelOutputs.put(outputNamed(":2"), classes);
@@ -142,7 +147,21 @@ public class ElementVision implements VisionProcessor {
             }
         }, "ElementVision close");
         closer.setDaemon(true);
+        lastClose = closer;
         closer.start();
+    }
+
+    /** The webcam cannot be opened again while the OpMode before this one is still shutting it. */
+    private static void waitForLastClose() {
+        Thread closing = lastClose;
+        if (closing == null) {
+            return;
+        }
+        try {
+            closing.join(LAST_CLOSE_WAIT_MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     // ---- the camera calls these on its own thread ----
@@ -166,6 +185,10 @@ public class ElementVision implements VisionProcessor {
                 latest = findNearest(frame, seenBoxes);
             } catch (RuntimeException e) {
                 latest = null; // an error thrown from here would stop the OpMode
+                if (!modelErrorLogged) {
+                    modelErrorLogged = true;
+                    RobotLog.ee("ElementVision", e, "the ball model failed on a frame");
+                }
             }
         }
         return seenBoxes; // handed to onDrawFrame
@@ -195,6 +218,9 @@ public class ElementVision implements VisionProcessor {
             // The larger of width and height, in case part of the ball is hidden
             double sizePixels = Math.max((box[3] - box[1]) * frame.cols(), (box[2] - box[0]) * frame.rows());
             double distance = distanceInches(DIAMETER_INCHES[color], sizePixels, focalLengthPixels);
+            if (!isBelievable(distance)) {
+                continue;
+            }
             seenBoxes.add(box.clone());
             if (nearest == null || distance < nearest[1]) {
                 nearest = new double[] {angleDegrees(middleX, centerX, focalLengthPixels), distance, color, System.nanoTime()};
@@ -206,6 +232,11 @@ public class ElementVision implements VisionProcessor {
 
     static double angleDegrees(double x, double centerX, double focalLengthPixels) {
         return Math.toDegrees(Math.atan((x - centerX) / focalLengthPixels));
+    }
+
+    /** False for a box too small to trust, which includes an empty one (that works out infinitely far). */
+    static boolean isBelievable(double distanceInches) {
+        return distanceInches > 0 && distanceInches <= MAX_DISTANCE_INCHES;
     }
 
     /** A ball that looks half as big is twice as far away. */

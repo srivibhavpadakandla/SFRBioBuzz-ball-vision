@@ -22,21 +22,32 @@ public class ElementVisionTestMathTest {
 
     @Test
     public void aBallToTheRightTurnsTheRobotClockwise() {
-        // Facing +x at the origin, a ball 10 in from the camera and 90 degrees right of it is at (CAMERA, -10)
-        double[] spot = ElementVisionTest.pickupSpot(0, 0, 0, 90, 10);
+        // Facing +x at the origin, a ball 10 in ahead of the camera and 45 degrees right is at (CAMERA + 10, -10)
+        double[] spot = ElementVisionTest.pickupSpot(0, 0, 0, 45, 10);
 
-        double toBall = Math.hypot(CAMERA, 10);
+        double toBall = Math.hypot(CAMERA + 10, 10);
         double travel = toBall - SHORTER_BY;
-        assertEquals(travel * CAMERA / toBall, spot[0], 1e-9);
+        assertEquals(travel * (CAMERA + 10) / toBall, spot[0], 1e-9);
         assertEquals(travel * -10 / toBall, spot[1], 1e-9);
-        assertEquals(Math.toDegrees(Math.atan2(-10, CAMERA)), Math.toDegrees(spot[2]), 1e-9);
+        assertEquals(Math.toDegrees(Math.atan2(-10, CAMERA + 10)), Math.toDegrees(spot[2]), 1e-9);
         assertTrue(spot[2] < 0);
+    }
+
+    @Test
+    public void theDistanceIsHowFarAheadNotHowFarAlongTheAngle() {
+        // Facing +y, a ball 20 in ahead of the camera and 30 degrees left is 20 x tan(30) to the left
+        double[] spot = ElementVisionTest.pickupSpot(72, 72, Math.toRadians(90), -30, 20);
+
+        double left = 20 * Math.tan(Math.toRadians(30));
+        double toBall = Math.hypot(CAMERA + 20, left);
+        assertEquals(72 - (toBall - SHORTER_BY) * left / toBall, spot[0], 1e-9);
+        assertEquals(72 + (toBall - SHORTER_BY) * (CAMERA + 20) / toBall, spot[1], 1e-9);
     }
 
     @Test
     public void aBallAlreadyAtTheIntakeNeverDrivesBackwards() {
         // A ball inside the robot's own outline would give a negative distance to drive
-        double[] spot = ElementVisionTest.pickupSpot(0, 0, 0, 180, CAMERA);
+        double[] spot = ElementVisionTest.pickupSpot(0, 0, 0, 0, -CAMERA);
 
         assertEquals(0, spot[0], 1e-9);
         assertEquals(0, spot[1], 1e-9);
