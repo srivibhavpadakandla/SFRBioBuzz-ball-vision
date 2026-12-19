@@ -28,18 +28,23 @@ import org.firstinspires.ftc.teamcode.robot.RobotHardware;
  */
 @TeleOp(name = "Element Vision Test", group = "Tests")
 public class ElementVisionTest extends OpMode {
-    private static final double DRIVE_PAST_INCHES = 6; // past the ball, so the intake goes over it
-    private static final double BALL_SPEED_INCHES_PER_SECOND = 10; // Pedro's top speed here; flat out is about 72
+    static final double DRIVE_PAST_INCHES = 6; // past the ball, so the intake goes over it
+    // Pedro's top speed here; flat out is about 72. Pedro's power is in proportion to this, and in the team's
+    // simulator (FTCodeSim, with these Pedro numbers) a limit of 10 was too little power to get the robot
+    // rolling at all.
+    private static final double BALL_SPEED_INCHES_PER_SECOND = 16;
     private static final double STICK_SCALE = 0.35; // full stick gives this much power
     private static final double SEARCH_TURN_POWER = 0.25; // turning on the spot to look for a ball
     private static final double FULL_TURN_DEGREES = 360;
-    private static final double STEADY_SECONDS = 0.5; // stand still with the ball in view this long before driving
+    private static final double STEADY_SECONDS = 0.75; // stand still with the ball in view this long before driving
     private static final double FLICKER_SECONDS = 0.3; // a ball missing for less than this is still there
     static final double PICKUP_INCHES = 18; // a ball this close is about to go under the camera
     static final double INTAKE_KEEP_ON_SECONDS = 2; // how long the intake stays on after its last reason to run
     static final double MOVING_INCHES_PER_SECOND = 2; // slower than this counts as standing still
     static final double BLOCKED_SECONDS = 1; // standing still this long while Pedro drives means blocked
     private static final double NEARLY_THERE_INCHES = 4; // slowing down at the end of the path is not blocked
+    private static final double TURNING_DEGREES = 3; // a search that turns less than this in that time is blocked
+    static final String BLOCKED = "BLOCKED: the robot is not moving (let go of A)";
 
     private final PoseFactory poseFactory = PoseFactory.degrees();
     private final RobotHardware robot = new RobotHardware();
@@ -47,21 +52,21 @@ public class ElementVisionTest extends OpMode {
     private final ElapsedTime clock = new ElapsedTime();
     private ElementVision vision;
     private Intake intake; // null when the robot has no intake motor
-    private Double usualMaxVelocity; // Pedro's own limit, put back in stop()
+    // Pedro's own limit, put back in stop(). Kept for the life of the app, so that a run that ends badly
+    // can never get the slow limit saved as the usual one.
+    private static Double usualMaxVelocity;
     private double intakeOffSeconds = 0;
     private double ballSeenSinceSeconds = Double.NaN;
     private double ballLastSeenSeconds = Double.NEGATIVE_INFINITY;
     private double searchHeadingRadians = Double.NaN; // the heading at the last loop of this search
     private double searchTurnedDegrees = 0;
+    private double searchCheckpointDegrees = 0; // how far the search had turned when it last got somewhere
     private double lastMovingSeconds = 0;
     private boolean blocked = false; // until A is let go
 
     @Override
     public void init() {
         drivetrain.init(hardwareMap); // Pedro is the only thing that powers the drive motors here
-        // The limit lives in the team's shared Pedro settings, so stop() puts the old value back.
-        usualMaxVelocity = Constants.foresightConfig.maxVelocityConstraint.get();
-        Constants.foresightConfig.maxVelocityConstraint.set(BALL_SPEED_INCHES_PER_SECOND);
         vision = new ElementVision(hardwareMap);
         robot.intakeMotor = hardwareMap.tryGet(DcMotor.class, RobotConfig.INTAKE_MOTOR); // may not be there
         if (robot.intakeMotor != null) {
@@ -79,6 +84,11 @@ public class ElementVisionTest extends OpMode {
 
     @Override
     public void start() {
+        // The limit lives in the team's shared Pedro settings, so stop() puts the old value back.
+        if (usualMaxVelocity == null) {
+            usualMaxVelocity = Constants.foresightConfig.maxVelocityConstraint.get();
+        }
+        Constants.foresightConfig.maxVelocityConstraint.set(BALL_SPEED_INCHES_PER_SECOND);
         drivetrain.follower.setPose(poseFactory.of(72, 72, 90));
     }
 
@@ -103,7 +113,7 @@ public class ElementVisionTest extends OpMode {
             doing = driverIsDriving ? "driver" : "waiting (hold A to find a ball)";
         } else if (blocked) {
             follower.manual(0, 0, 0);
-            doing = "BLOCKED: something is in the way (let go of A)";
+            doing = BLOCKED;
         } else if (!follower.isBusy()) {
             doing = lookForBall(follower, now);
         }
@@ -156,6 +166,7 @@ public class ElementVisionTest extends OpMode {
         if (now - ballLastSeenSeconds < FLICKER_SECONDS) {
             // Stand still first, so the angle and distance are measured from where the robot really is.
             follower.manual(0, 0, 0);
+            lastMovingSeconds = now; // standing still on purpose is not being blocked
             if (!vision.elementDetected() || now - ballSeenSinceSeconds < STEADY_SECONDS) {
                 return "ball in view, steadying";
             }
@@ -166,13 +177,29 @@ public class ElementVisionTest extends OpMode {
             return "driving to the ball";
         }
         ballSeenSinceSeconds = Double.NaN;
-        if (!Double.isNaN(searchHeadingRadians)) {
-            searchTurnedDegrees += Math.abs(headingChangeDegrees(searchHeadingRadians, here.heading()));
+        return turnToSearch(follower, here.heading(), now);
+    }
+
+    /** One full turn on the spot at most. Stops if the robot is not turning, as when it is against a wall. */
+    private String turnToSearch(Follower follower, double headingRadians, double now) {
+        if (Double.isNaN(searchHeadingRadians)) {
+            lastMovingSeconds = now; // the search starts here
+        } else {
+            searchTurnedDegrees += Math.abs(headingChangeDegrees(searchHeadingRadians, headingRadians));
         }
-        searchHeadingRadians = here.heading();
+        searchHeadingRadians = headingRadians;
         if (searchTurnedDegrees >= FULL_TURN_DEGREES) {
             follower.manual(0, 0, 0);
             return "no ball in a full turn (let go of A to look again)";
+        }
+        if (searchTurnedDegrees - searchCheckpointDegrees >= TURNING_DEGREES) {
+            searchCheckpointDegrees = searchTurnedDegrees;
+            lastMovingSeconds = now;
+        }
+        if (isBlocked(lastMovingSeconds, now)) {
+            blocked = true;
+            follower.manual(0, 0, 0);
+            return BLOCKED;
         }
         follower.manual(0, 0, SEARCH_TURN_POWER);
         return "turning to look for a ball";
@@ -183,6 +210,7 @@ public class ElementVisionTest extends OpMode {
         ballLastSeenSeconds = Double.NEGATIVE_INFINITY;
         searchHeadingRadians = Double.NaN;
         searchTurnedDegrees = 0;
+        searchCheckpointDegrees = 0;
     }
 
     /** Returns whether the intake is on. */
@@ -204,15 +232,24 @@ public class ElementVisionTest extends OpMode {
 
     /** Where the ball is on the field, a little past it, from the angle and distance the camera gives. */
     private Pose elementPose(Pose here) {
-        double[] spot = spotAhead(here.x(), here.y(), here.heading(), vision.getElementDeltaX(),
-                vision.getElementDistanceInches() + DRIVE_PAST_INCHES);
+        double[] spot = spotPastBall(here.x(), here.y(), here.heading(), vision.getElementDeltaX(),
+                vision.getElementDistanceInches());
         return poseFactory.of(spot[0], spot[1], Math.toDegrees(spot[2]));
     }
 
-    /** {x, y, heading} of the point this far from the robot, txDegrees to the right of where it faces. */
-    static double[] spotAhead(double x, double y, double headingRadians, double txDegrees, double inches) {
-        double direction = headingRadians - Math.toRadians(txDegrees); // headings grow to the left
-        return new double[] {x + inches * Math.cos(direction), y + inches * Math.sin(direction), direction};
+    /**
+     * {x, y, heading} of the point DRIVE_PAST_INCHES beyond the ball, driving straight at it. The distance is
+     * how far ahead of the robot the ball is, not how far away along the angle.
+     */
+    static double[] spotPastBall(double x, double y, double headingRadians, double txDegrees, double aheadInches) {
+        double toTheRight = aheadInches * Math.tan(Math.toRadians(txDegrees));
+        double cos = Math.cos(headingRadians);
+        double sin = Math.sin(headingRadians);
+        double ballX = x + aheadInches * cos + toTheRight * sin;
+        double ballY = y + aheadInches * sin - toTheRight * cos;
+        double direction = Math.atan2(ballY - y, ballX - x);
+        double travel = Math.hypot(ballX - x, ballY - y) + DRIVE_PAST_INCHES;
+        return new double[] {x + travel * Math.cos(direction), y + travel * Math.sin(direction), direction};
     }
 
     /** How far the robot turned between two headings, in degrees from -180 to 180, the short way round. */
