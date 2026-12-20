@@ -125,7 +125,8 @@ public class BallPickupSimulationTest {
         sim.putBallAt(72, 150); // "seen" on the far side of the wall
         sim.gamepad.a = true;
 
-        assertTrue("it says so", sim.runUntil(() -> BLOCKED.equals(sim.shown("doing")), 15));
+        // it backs away and tries again a few times, then gives up
+        assertTrue("it says so", sim.runUntil(() -> BLOCKED.equals(sim.shown("doing")), 40));
         assertStaysPut();
 
         sim.gamepad.a = false;
@@ -134,12 +135,12 @@ public class BallPickupSimulationTest {
     }
 
     @Test
-    public void givesUpSearchingWhenItCannotTurn() throws InterruptedException {
+    public void backsOutOfACornerAndKeepsLooking() throws InterruptedException {
         start(135.5, 135.5); // in the corner, where a 16 in square robot has no room to turn
         sim.gamepad.a = true;
 
-        assertTrue("it says so", sim.runUntil(() -> BLOCKED.equals(sim.shown("doing")), 6));
-        assertStaysPut();
+        assertTrue("it backs away", sim.runUntil(() -> ElementVisionTest.BACKING_OFF.equals(sim.shown("doing")), 6));
+        assertTrue("then turns to look again, or gives up after a few tries", sim.runUntil(() -> sim.turnedDegrees > 90 || BLOCKED.equals(sim.shown("doing")), 25));
     }
 
     private void start(double x, double y) {

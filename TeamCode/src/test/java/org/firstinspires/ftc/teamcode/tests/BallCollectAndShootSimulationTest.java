@@ -67,7 +67,7 @@ public class BallCollectAndShootSimulationTest {
     }
 
     @Test
-    public void startsWhereTheTeleopDoesAndSaysSoWhenTheCornerStopsItTurning() throws InterruptedException {
+    public void startsWhereTheTeleopDoesAndBacksAwayWhenTheCornerStopsItTurning() throws InterruptedException {
         opMode = new BallCollectAndShootTest() {
             @Override
             protected ElementVision openVision() {
@@ -79,7 +79,7 @@ public class BallCollectAndShootSimulationTest {
         assertEquals(133, sim.pose().y(), 0.01);
         sim.gamepad.a = true;
 
-        assertTrue(sim.runUntil(() -> ElementVisionTest.BLOCKED.equals(sim.shown("doing")), 6));
+        assertTrue(sim.runUntil(() -> ElementVisionTest.BACKING_OFF.equals(sim.shown("doing")), 6));
     }
 
     @Test

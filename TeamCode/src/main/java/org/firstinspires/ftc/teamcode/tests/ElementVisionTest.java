@@ -49,10 +49,10 @@ public class ElementVisionTest extends OpMode {
     // Pedro's top speed here; flat out is about 72. Pedro's power is in proportion to this, and in the team's
     // simulator (FTCodeSim, with these Pedro numbers) a limit of 10 was too little power to get the robot
     // rolling at all.
-    static final double BALL_SPEED_INCHES_PER_SECOND = 16;
+    static final double BALL_SPEED_INCHES_PER_SECOND = 24; // was 16
     private static final double STICK_SCALE = 0.35; // full stick gives this much power
     private static final double SEARCH_TURN_POWER = 0.35; // turning on the spot to look for a ball (was 0.25)
-    private static final double STEADY_SECONDS = 0.75; // stand still with the ball in view this long before driving
+    private static final double STEADY_SECONDS = 0.4; // stand still with the ball in view this long before driving
     private static final double FLICKER_SECONDS = 0.3; // a ball missing for less than this is still there
     static final double PICKUP_INCHES = 18; // a ball this close to the camera is about to go under it
     static final double INTAKE_KEEP_ON_SECONDS = 2; // how long the intake stays on after its last reason to run
@@ -61,6 +61,11 @@ public class ElementVisionTest extends OpMode {
     private static final double NEARLY_THERE_INCHES = 4; // slowing down at the end of the path is not blocked
     private static final double TURNING_DEGREES = 3; // a search that turns less than this in that time is blocked
     static final String BLOCKED = "BLOCKED: the robot is not moving (let go of A)";
+    // Bumped into something (a hive, a wall, a robot): back away and look again, up to MAX_BACK_OFFS times.
+    static final double BACK_OFF_SECONDS = 0.7;
+    static final double BACK_OFF_POWER = 0.3;
+    static final int MAX_BACK_OFFS = 3;
+    static final String BACKING_OFF = "bumped into something: backing away";
 
     protected final PoseFactory poseFactory = PoseFactory.degrees();
     protected final RobotHardware robot = new RobotHardware();
@@ -80,6 +85,10 @@ public class ElementVisionTest extends OpMode {
     private double lastMovingSeconds = 0;
     private boolean blocked = false; // until A is let go
     private String route = "none yet";
+    private double blockedSinceSeconds = Double.NaN;
+    private int backOffs = 0; // in a row, without a drive that got where it was going
+    private boolean wasDriving = false;
+    private String driveReason = "driving to the ball";
 
     @Override
     public void init() {
@@ -122,15 +131,27 @@ public class ElementVisionTest extends OpMode {
         boolean driverIsDriving = axial != 0.0 || lateral != 0.0 || yaw != 0.0;
 
         stopIfTakenOverOrBlocked(follower, driverIsDriving, now);
-        String doing = "driving to the ball";
+        if (wasDriving && !follower.isBusy() && !blocked) {
+            backOffs = 0; // that drive got where it was going
+        }
+        wasDriving = follower.isBusy();
+        String doing = driveReason;
+        Pose goal = destination(follower.pose());
         if (driverIsDriving || !gamepad1.a) {
             resetSearch();
             blocked = false;
+            backOffs = 0;
+            blockedSinceSeconds = Double.NaN;
             drivetrain.simpleDrive(axial * STICK_SCALE, lateral * STICK_SCALE, yaw * STICK_SCALE);
             doing = driverIsDriving ? "driver" : "waiting (hold A to find a ball)";
         } else if (blocked) {
-            follower.manual(0, 0, 0);
-            doing = BLOCKED;
+            doing = backAway(follower, now);
+        } else if (!follower.isBusy() && goal != null && !isAt(follower.pose(), goal)) {
+            resetSearch();
+            lastMovingSeconds = now;
+            driveReason = "driving to the shooting spot";
+            follower.follow(routeTo(follower.pose(), goal));
+            doing = driveReason;
         } else if (!follower.isBusy() && standStillReason() != null) {
             resetSearch();
             follower.manual(0, 0, 0);
@@ -144,6 +165,8 @@ public class ElementVisionTest extends OpMode {
         telemetry.addData("doing", doing);
         telemetry.addData("intake", intakeOn ? "on" : "off");
         telemetry.addData("route", route);
+        Pose pose = follower.pose();
+        telemetry.addData("robot (x, y, heading)", "%.1f, %.1f, %.0f deg", pose.x(), pose.y(), Math.toDegrees(pose.heading()));
     }
 
     @Override
@@ -175,6 +198,44 @@ public class ElementVisionTest extends OpMode {
 
     /** Runs every loop, straight after Pedro has worked out where the robot is. */
     protected void afterFollowerUpdate(Follower follower) {
+    }
+
+    /** Somewhere to drive to instead of looking for a ball (as the shooting spot), or null. */
+    protected Pose destination(Pose here) {
+        return null;
+    }
+
+    /** True once the current search has turned all the way round without seeing a ball. */
+    protected boolean searchedAllRound() {
+        return searchTurnedDegrees >= 360;
+    }
+
+    /** Within 4 inches and 10 degrees. */
+    static boolean isAt(Pose here, Pose goal) {
+        return Math.hypot(here.x() - goal.x(), here.y() - goal.y()) < 4
+                && Math.abs(headingChangeDegrees(here.heading(), goal.heading())) < 10;
+    }
+
+    /** Blocked: reverse for a moment and look again; after MAX_BACK_OFFS in a row, stop until A is let go. */
+    private String backAway(Follower follower, double now) {
+        if (backOffs >= MAX_BACK_OFFS) {
+            follower.manual(0, 0, 0);
+            return BLOCKED;
+        }
+        if (Double.isNaN(blockedSinceSeconds)) {
+            blockedSinceSeconds = now;
+        }
+        if (now - blockedSinceSeconds < BACK_OFF_SECONDS) {
+            follower.manual(-BACK_OFF_POWER, 0, 0);
+            return BACKING_OFF;
+        }
+        follower.manual(0, 0, 0);
+        backOffs++;
+        blocked = false;
+        blockedSinceSeconds = Double.NaN;
+        resetSearch();
+        lastMovingSeconds = now;
+        return "backed away, looking again";
     }
 
     /** Something to stand still for instead of looking for a ball, shown on the Driver Station; or null. */
@@ -221,6 +282,7 @@ public class ElementVisionTest extends OpMode {
             Pose spot = pickupPose(here);
             resetSearch();
             lastMovingSeconds = now; // give it time to get going before calling it blocked
+            driveReason = "driving to the ball";
             follower.follow(routeTo(here, spot));
             return "driving to the ball";
         }
@@ -241,9 +303,9 @@ public class ElementVisionTest extends OpMode {
             lastMovingSeconds = now;
         }
         if (isBlocked(lastMovingSeconds, now)) {
-            blocked = true;
+            blocked = true; // backAway takes over next loop
             follower.manual(0, 0, 0);
-            return BLOCKED;
+            return BACKING_OFF;
         }
         follower.manual(0, 0, SEARCH_TURN_POWER);
         return "turning to look for a ball";
