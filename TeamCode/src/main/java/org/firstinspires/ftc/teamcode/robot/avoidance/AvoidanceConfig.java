@@ -34,6 +34,18 @@ public class AvoidanceConfig {
     /** Another robot, centre to bumper. 18 in square robots are 9 to 12.7 in. TUNE */
     public static double OTHER_RADIUS_IN = 10.0;
 
+    // ---- Balls (seen by the same webcam, for the driving network) ----
+    /** POLLEN diameter (yellow), from the manual. */
+    public static double POLLEN_DIAMETER_IN = 2.8;
+    /** NECTAR diameter (red or blue), from the manual. */
+    public static double NECTAR_DIAMETER_IN = 3.6;
+    /** A ball is a blob at least this round (1 = perfect circle). TUNE */
+    public static double BALL_MIN_CIRCULARITY = 0.6;
+    /** ...no more stretched than this... */
+    public static double BALL_MAX_ASPECT = 1.6;
+    /** ...and at least this many pixels. TUNE */
+    public static double BALL_MIN_AREA_PX = 60;
+
     // ---- Camera ----
     /**
      * Use the webcam to see other robots (dodging and planning around them). Set before init.

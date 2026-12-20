@@ -25,6 +25,8 @@ public class RobotAvoidance {
     private String problem = "";
     private boolean enabled;
     private int lastSightings;
+    /** Balls in the latest frame, in our own frame: {forward, left, isNectar 0/1}. */
+    private List<double[]> lastBalls = new ArrayList<>();
     private final CrashDetector crash = new CrashDetector();
     /** Where we hit something: {x, y, 0, 0, forgetAtS}. Avoided like a robot standing still. */
     private final List<double[]> crashMarks = new ArrayList<>();
@@ -61,6 +63,14 @@ public class RobotAvoidance {
                 points.add(s.toField(robotX, robotY, headingRad,
                         AvoidanceConfig.CAMERA_FORWARD_IN, AvoidanceConfig.CAMERA_LEFT_IN, yaw));
             }
+            List<double[]> balls = new ArrayList<>();
+            for (BallSighting b : detector.balls()) {
+                // Our own frame is the field frame with us at the origin facing +x.
+                double[] p = b.where.toField(0, 0, 0,
+                        AvoidanceConfig.CAMERA_FORWARD_IN, AvoidanceConfig.CAMERA_LEFT_IN, yaw);
+                balls.add(new double[] {p[0], p[1], b.nectar ? 1 : 0});
+            }
+            lastBalls = balls;
         } catch (RuntimeException e) {
             problem = "camera error: " + e.getMessage();
         }
@@ -165,6 +175,11 @@ public class RobotAvoidance {
 
     public boolean hasCamera() {
         return detector != null;
+    }
+
+    /** Balls the webcam saw in its latest frame, relative to us: {forward, left, isNectar}. */
+    public List<double[]> balls() {
+        return lastBalls;
     }
 
     public List<double[]> robots() {
