@@ -53,17 +53,17 @@ public class DriveLogger {
         for (int i = 0; i < Features.SIZE; i++) {
             sb.append(",f").append(i);
         }
-        sb.append(",axial,lateral,yaw,intake,shoot,net_dx,net_dy,net_dh,net_intake,net_shoot");
+        sb.append(",axial,lateral,yaw,intake,shoot,ramp,net_dx,net_dy,net_dh,net_intake,net_shoot,net_ramp");
         return sb.toString();
     }
 
     /**
      * Adds a row if 0.05 s have passed since the last one.
      *
-     * @param network what the network would do, {dx, dy, dh, intake, shoot}, or null
+     * @param network what the network would do, {dx, dy, dh, intake, shoot, ramp}, or null
      */
     public void log(double nowS, Mode mode, double[] features, double axial, double lateral, double yaw,
-                    boolean intake, boolean shoot, double[] network) {
+                    boolean intake, boolean shoot, boolean ramp, double[] network) {
         if (out == null || (lastRowS >= 0 && nowS - lastRowS < ROW_EVERY_S)) {
             return;
         }
@@ -74,8 +74,9 @@ public class DriveLogger {
         for (double f : features) {
             sb.append(',').append(String.format(Locale.US, "%.4f", f));
         }
-        sb.append(String.format(Locale.US, ",%.3f,%.3f,%.3f,%d,%d", axial, lateral, yaw, intake ? 1 : 0, shoot ? 1 : 0));
-        for (int i = 0; i < 5; i++) {
+        sb.append(String.format(Locale.US, ",%.3f,%.3f,%.3f,%d,%d,%d", axial, lateral, yaw,
+                intake ? 1 : 0, shoot ? 1 : 0, ramp ? 1 : 0));
+        for (int i = 0; i < MlpPolicy.OUTPUTS; i++) {
             sb.append(',');
             if (network != null) {
                 sb.append(String.format(Locale.US, "%.4f", network[i]));

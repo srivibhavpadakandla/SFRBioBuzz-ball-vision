@@ -62,12 +62,12 @@ public class FsdDriver {
         return 0;
     }
 
-    public WorldState observe(double timeLeftS, int ballsHeld, RobotConfig.TipState hive) {
+    public WorldState observe(double timeLeftS, int ballsHeld, RobotConfig.TipState hive, boolean rampDown) {
         Pose p = drivetrain.follower.pose();
         double[] v = drivetrain.getRobotTranslationalVelocity();
         return new WorldState(alliance == RobotConfig.AllianceColor.BLUE, timeLeftS, p.x(), p.y(), p.heading(),
                 v[0], v[1], drivetrain.getRobotAngularVelocity(), ballsHeld, hiveUpOf(hive),
-                avoidance.balls(), avoidance.robots());
+                avoidance.balls(), avoidance.robots(), rampDown);
     }
 
     public boolean hasNetwork() {
@@ -122,7 +122,7 @@ public class FsdDriver {
      * @param axial driver's sticks as read (0 when not driving)
      */
     public void record(double nowS, DriveLogger.Mode mode, WorldState w, double axial, double lateral, double yaw,
-                       boolean intake, boolean shoot) {
+                       boolean intake, boolean shoot, boolean ramp) {
         double[] features = Features.encode(w);
         double[] net = null;
         if (policy != null) {
@@ -131,7 +131,7 @@ public class FsdDriver {
                 shadow.add(w, MlpPolicy.toAction(w, net), w.vx, w.vy, intake, shoot);
             }
         }
-        logger.log(nowS, mode, features, axial, lateral, yaw, intake, shoot, net);
+        logger.log(nowS, mode, features, axial, lateral, yaw, intake, shoot, ramp, net);
     }
 
     public String status() {

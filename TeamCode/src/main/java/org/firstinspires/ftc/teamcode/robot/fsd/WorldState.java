@@ -22,10 +22,18 @@ public final class WorldState {
     public final List<double[]> balls;
     /** Other robots, field frame: {x, y, vx, vy}. */
     public final List<double[]> robots;
+    /** True while the flower intake ramp is commanded down. */
+    public final boolean rampDown;
 
     public WorldState(boolean blue, double timeLeftS, double x, double y, double heading,
                       double vx, double vy, double omega, int ballsHeld, int hiveUp,
                       List<double[]> balls, List<double[]> robots) {
+        this(blue, timeLeftS, x, y, heading, vx, vy, omega, ballsHeld, hiveUp, balls, robots, false);
+    }
+
+    public WorldState(boolean blue, double timeLeftS, double x, double y, double heading,
+                      double vx, double vy, double omega, int ballsHeld, int hiveUp,
+                      List<double[]> balls, List<double[]> robots, boolean rampDown) {
         this.blue = blue;
         this.timeLeftS = timeLeftS;
         this.x = x;
@@ -38,6 +46,7 @@ public final class WorldState {
         this.hiveUp = hiveUp;
         this.balls = Collections.unmodifiableList(new ArrayList<>(balls));
         this.robots = Collections.unmodifiableList(new ArrayList<>(robots));
+        this.rampDown = rampDown;
     }
 
     /** A ball seen by the camera, turned into field inches: {x, y}. */

@@ -13,14 +13,15 @@ import java.util.List;
  */
 public final class Features {
     /** Bump this when the layout below changes: an old model must not read new features. */
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
     public static final double FIELD_IN = 141.5;
     public static final int MAX_BALLS = 4;
     public static final int MAX_ROBOTS = 2;
     private static final int POSE_COUNT = 10;
     private static final int PER_BALL = 4;
     private static final int PER_ROBOT = 5;
-    public static final int SIZE = POSE_COUNT + MAX_BALLS * PER_BALL + MAX_ROBOTS * PER_ROBOT;
+    private static final int STATE_COUNT = 1;
+    public static final int SIZE = POSE_COUNT + MAX_BALLS * PER_BALL + MAX_ROBOTS * PER_ROBOT + STATE_COUNT;
 
     private static final double SPEED_SCALE = 60;
     private static final double TURN_SCALE = 6;
@@ -86,6 +87,7 @@ public final class Features {
                 i += PER_ROBOT;
             }
         }
+        f[i] = w.rampDown ? 1 : 0;
         return f;
     }
 }

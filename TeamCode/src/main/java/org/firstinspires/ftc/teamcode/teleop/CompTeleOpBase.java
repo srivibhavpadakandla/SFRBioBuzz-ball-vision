@@ -309,8 +309,9 @@ public abstract class CompTeleOpBase extends OpMode {
         }
 
         WorldState world = fsd.observe(TELEOP_SECONDS - runtime.seconds(), storage.getAmt(),
-                hiveVision.getHiveTipState(allianceColor));
+                hiveVision.getHiveTipState(allianceColor), intake.commandedLower());
         DriveLogger.Mode driveMode = DriveLogger.Mode.IDLE;
+        DriveAction selfDriveStep = null;
         Pose here = drivetrain.follower.pose();
         boolean alreadyParked = Math.hypot(here.x() - parkPt.x(), here.y() - parkPt.y()) < ALREADY_PARKED_INCHES;
         boolean driverMoving = axial != 0.0 || lateral != 0.0 || yaw != 0.0;
@@ -332,6 +333,7 @@ public abstract class CompTeleOpBase extends OpMode {
             driveMode = DriveLogger.Mode.DRIVER;
         } else if (scriptedHeld || networkHeld) {
             DriveAction step = selfDrive(scriptedHeld, world, here);
+            selfDriveStep = step;
             intakeWanted |= step.intake;
             fireRequestedFullSafety |= step.shoot;
             driveMode = scriptedHeld ? DriveLogger.Mode.SCRIPTED : DriveLogger.Mode.NETWORK;
@@ -401,6 +403,13 @@ public abstract class CompTeleOpBase extends OpMode {
             storage.resetAmt();
         }
         intake.updateFlowerIntake(flowerButtonWasPressed);
+        if (selfDriveStep != null) { // the network or cycle chooses the ramp while it drives
+            if (selfDriveStep.ramp) {
+                intake.lowerRamp();
+            } else {
+                intake.retractRamp();
+            }
+        }
         intake.updateIntake(feeding, intakeWanted || fireRequestedFullSafety || fireNoSafety, outtake);
 
         boolean turretModePressed = turretModeButton && !lastTurretModeButton;
@@ -446,7 +455,7 @@ public abstract class CompTeleOpBase extends OpMode {
             driveMode = DriveLogger.Mode.DRIVER; // standing still but working the intake is still driving
         }
         fsd.record(runtime.seconds(), driveMode, world, axial, lateral, yaw, intakeWanted,
-                fireRequestedFullSafety || fireWithLauncherSafety || fireNoSafety);
+                fireRequestedFullSafety || fireWithLauncherSafety || fireNoSafety, intake.commandedLower());
         telemetry.addData("Self-driving", fsd.status());
         telemetry.addData("Drive axial / lateral / yaw", "%.2f / %.2f / %.2f",
                 axial, lateral, yaw);

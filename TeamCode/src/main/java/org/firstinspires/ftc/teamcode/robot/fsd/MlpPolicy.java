@@ -13,7 +13,7 @@ import java.util.Scanner;
 
 /**
  * The trained network, run on the Control Hub. A small multilayer perceptron: it reads the
- * {@link Features} and gives {dx, dy, dh, intake, shoot} in the red frame. It takes well under a
+ * {@link Features} and gives {dx, dy, dh, intake, shoot, ramp} in the red frame. It takes well under a
  * millisecond, so it does not slow the loop.
  *
  * <p>The weights come from {@code tools/fsd/train.py}, copied to the hub with:
@@ -25,7 +25,7 @@ import java.util.Scanner;
  */
 public final class MlpPolicy {
     public static final String DEFAULT_PATH = "/sdcard/FIRST/fsd/model.txt";
-    public static final int OUTPUTS = 5;
+    public static final int OUTPUTS = 6;
     private static final String MAGIC = "fsd-mlp";
     private static final int FORMAT = 1;
 
@@ -99,7 +99,7 @@ public final class MlpPolicy {
         }
     }
 
-    /** Raw outputs: {dx, dy, dh, intakeLogit, shootLogit}, red frame, scaled. */
+    /** Raw outputs: {dx, dy, dh, intakeLogit, shootLogit, rampLogit}, red frame, scaled. */
     public double[] run(double[] features) {
         double[] a = features;
         for (int l = 0; l < weights.size(); l++) {
@@ -126,6 +126,6 @@ public final class MlpPolicy {
         double dy = out[1] * DriveAction.MOVE_SCALE_IN;
         double dh = flip * out[2] * Math.PI;
         return new DriveAction(w.x + dx, w.y + dy, w.heading + dh,
-                out[3] > 0, out[4] > 0, "network"); // logit > 0 means probability > 0.5
+                out[3] > 0, out[4] > 0, out[5] > 0, "network"); // logit > 0 means probability > 0.5
     }
 }

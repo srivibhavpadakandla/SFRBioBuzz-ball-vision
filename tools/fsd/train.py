@@ -11,7 +11,8 @@ and put the model on the robot with
     adb push model.txt /sdcard/FIRST/fsd/model.txt
 
 Needs numpy (pip install numpy). The network learns, from DRIVER rows only, where the driver
-was 1 s later, which way they turned, and whether they ran the intake or shot. The layout of
+was 1 s later, which way they turned, and whether they ran the intake, shot or lowered the
+flower ramp. The layout of
 the columns must match Features.java on the robot (VERSION below).
 """
 import argparse
@@ -21,8 +22,8 @@ import sys
 
 import numpy as np
 
-VERSION = 1            # Features.VERSION
-SIZE = 36              # Features.SIZE
+VERSION = 2            # Features.VERSION
+SIZE = 37              # Features.SIZE
 FIELD_IN = 141.5       # Features.FIELD_IN
 MOVE_SCALE_IN = 36.0   # DriveAction.MOVE_SCALE_IN
 HORIZON_S = 1.0        # DriveAction.HORIZON_S
@@ -41,8 +42,8 @@ def load(path):
             t.append(float(row["t"]))
             mode.append(row["mode"])
             feats.append([float(row[f"f{i}"]) for i in range(SIZE)])
-            buttons.append([float(row["intake"]), float(row["shoot"])])
-    return np.array(t), np.array(mode), np.array(feats).reshape(-1, SIZE), np.array(buttons).reshape(-1, 2)
+            buttons.append([float(row["intake"]), float(row["shoot"]), float(row["ramp"])])
+    return np.array(t), np.array(mode), np.array(feats).reshape(-1, SIZE), np.array(buttons).reshape(-1, 3)
 
 
 def heading(feats):
@@ -131,7 +132,7 @@ def sigmoid(z):
 
 
 def loss_grad(out, y):
-    """Squared error on the move and turn, cross-entropy on the two buttons."""
+    """Squared error on the move and turn, cross-entropy on the three buttons."""
     g = np.zeros_like(out)
     g[:, :3] = 2 * (out[:, :3] - y[:, :3])
     g[:, 3:] = sigmoid(out[:, 3:]) - y[:, 3:]
@@ -171,12 +172,14 @@ def report(name, out, y):
     turn_err = np.abs(out[:, 2] - y[:, 2]) * 180
     intake_acc = np.mean((out[:, 3] > 0) == (y[:, 3] > 0.5))
     shoot_acc = np.mean((out[:, 4] > 0) == (y[:, 4] > 0.5))
+    ramp_acc = np.mean((out[:, 5] > 0) == (y[:, 5] > 0.5))
     print(f"{name}: {len(y)} rows")
     print(f"  where it would be in 1 s: off by {np.median(move_err):.1f} in (median)"
           f"; standing still would be off by {np.median(still_err):.1f} in")
     print(f"  turn: off by {np.median(turn_err):.0f} deg (median)")
     print(f"  intake on/off matches the driver {intake_acc:.0%} (driver had it on {np.mean(y[:, 3]):.0%})")
     print(f"  shoot matches the driver {shoot_acc:.0%} (driver shot {np.mean(y[:, 4]):.0%})")
+    print(f"  flower ramp matches the driver {ramp_acc:.0%} (driver had it down {np.mean(y[:, 5]):.0%})")
     return float(np.median(move_err))
 
 
@@ -189,7 +192,7 @@ def cmd_train(args):
         val = np.isin(groups, val_files)
     else:
         val = np.arange(len(x)) >= int(len(x) * 0.8)  # one log: hold out its last fifth
-    model = Mlp((SIZE,) + HIDDEN + (5,), rng)
+    model = Mlp((SIZE,) + HIDDEN + (6,), rng)
     train(model, x[~val], y[~val], args.epochs, args.lr, rng)
     report("training logs", model.run(x[~val]), y[~val])
     report("held-out logs (never trained on)", model.run(x[val]), y[val])
@@ -243,8 +246,8 @@ def synth_match(rng, seconds=120.0, rate=20):
             dx, dy = b[0] - x, b[1] - y
             seen += [(dx * math.cos(h) + dy * math.sin(h)) / 72, (-dx * math.sin(h) + dy * math.cos(h)) / 72, 0, 1]
         f = [x / FIELD_IN, y / FIELD_IN, math.sin(h), math.cos(h), v[0] / 60, v[1] / 60, 0,
-             min(held, 4) / 4, 1, (seconds - t) / 120] + seen + [0] * 10
-        rows.append([t, "DRIVER", VERSION] + f + [0, 0, 0, intake, shoot] + [""] * 5)
+             min(held, 4) / 4, 1, (seconds - t) / 120] + seen + [0] * 10 + [0]
+        rows.append([t, "DRIVER", VERSION] + f + [0, 0, 0, intake, shoot, 0] + [""] * 6)
     return rows
 
 
@@ -253,7 +256,7 @@ def cmd_synth(args):
     os.makedirs(args.dir, exist_ok=True)
     rng = np.random.default_rng(args.seed)
     header = ["t", "mode", "version"] + [f"f{i}" for i in range(SIZE)] + \
-        "axial lateral yaw intake shoot net_dx net_dy net_dh net_intake net_shoot".split()
+        "axial lateral yaw intake shoot ramp net_dx net_dy net_dh net_intake net_shoot net_ramp".split()
     for m in range(args.matches):
         with open(os.path.join(args.dir, f"synth_{m:03d}.csv"), "w", newline="") as f:
             w = csv.writer(f)
