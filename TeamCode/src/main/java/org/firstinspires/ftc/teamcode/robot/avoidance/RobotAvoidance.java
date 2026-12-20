@@ -73,6 +73,7 @@ public class RobotAvoidance {
             lastBalls = balls;
         } catch (RuntimeException e) {
             problem = "camera error: " + e.getMessage();
+            lastBalls = new ArrayList<>(); // never chase balls from an old frame
         }
         tracker.update(points, nowS);
     }

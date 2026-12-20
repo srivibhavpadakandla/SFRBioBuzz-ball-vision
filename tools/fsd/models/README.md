@@ -17,4 +17,4 @@ pollen-only simulator (our robot cannot intake NECTAR):
 
 (Scripted figures are from a 256-match check, not the full test set.)
 
-It almost never parks: leave parking to the driver (Y auto-park near the end).
+With 10 s left the robot parks itself while dpad_up is held (CompTeleOpBase.parkForTheEnd); the network does not need to.

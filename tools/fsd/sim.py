@@ -67,6 +67,7 @@ OUR_NECTAR_INTAKE = False  # our robot cannot pick up NECTAR (other robots can)
 # Parking only scores on the very last step, so training adds a pull toward the park zone in
 # the last PARK_WINDOW_S and a bonus for ending parked. PARK_VALUE is what one park is worth
 # when picking the best network, on top of its 5 real points.
+ROBOT_PARK_LEFT_S = 10.0  # MatchClock.PARK_LEFT_S
 PARK_WINDOW_S, PARK_PULL, PARK_BONUS, PARK_VALUE = 10.0, 0.3, 15.0, 10.0
 
 # Hive cells (Drivetrain.getPedroDistanceToHive): [team][garden cell, park cell].
@@ -89,6 +90,34 @@ PARK_SPOTS = np.array([[10.4, 97.2], [131.1, 48.4]])  # CompTeleOpBase parkPt
 PARTNER_PARK = PARK_SPOTS + np.array([[0, 18.0], [0, -18.0]])  # the zone fits both robots
 TEAM = np.array([0, 0, 1, 1])
 FLOOR, FLIGHT, AWAY = 0, 1, 2
+
+
+PARK_CLEAR_Y = 106.0                      # above the hive frames (top 91.4) with room for the robot
+FRAME_GAPS_X = np.array([28.0, 71.0, 115.0])  # columns clear of both hive frames
+
+
+def park_route(p):
+    """Where to head next on the way to our park spot, the way the Bass planner would go: a straight
+    line crossing a hive frame is replaced by stepping into a clear column, up past the frames,
+    then across."""
+    spot = PARK_SPOTS[0]
+    blocked = np.zeros(len(p), bool)
+    for k in range(HIVE_FRAMES):
+        x0, y0, x1, y1 = STRUCTURES[k]
+        for t in np.linspace(0, 1, 25):
+            q = p + t * (spot - p)
+            blocked |= in_box(q, (x0, y0, x1, y1), 9.0)
+    frames = STRUCTURES[:HIVE_FRAMES]
+    in_column = np.zeros(len(p), bool)
+    for x0, _, x1, _ in frames:
+        in_column |= (p[:, 0] > x0 - 9.0) & (p[:, 0] < x1 + 9.0)
+    gap = FRAME_GAPS_X[np.abs(p[:, 0:1] - FRAME_GAPS_X[None]).argmin(1)]
+    below = p[:, 1] < PARK_CLEAR_Y - 6
+    side = np.column_stack([gap, p[:, 1]])
+    up = np.column_stack([p[:, 0], np.full(len(p), PARK_CLEAR_Y)])
+    route = np.where((blocked & below & in_column)[:, None], side,
+                     np.where((blocked & below)[:, None], up, spot))
+    return route
 
 
 def in_box(p, box, grow=0.0):
@@ -323,6 +352,10 @@ class Field:
         targets[:, 0] = self.safe_target(self.pos[:, 0] + action[:, :2] * MOVE_SCALE)
         faces[:, 0] = self.head[:, 0] + action[:, 2] * np.pi
         intake[:, 0], shoot[:, 0], ramp[:, 0] = action[:, 3] > 0, action[:, 4] > 0, action[:, 5] > 0
+        # CompTeleOpBase.parkForTheEnd: in the last ROBOT_PARK_LEFT_S the robot drives itself to park.
+        end = (MATCH_S - self.t) <= ROBOT_PARK_LEFT_S + 1e-9
+        targets[end, 0] = self.safe_target(park_route(self.pos[:, 0]))[end]
+        intake[end, 0] = shoot[end, 0] = ramp[end, 0] = False
         for r in range(1, ROBOTS):
             targets[:, r], faces[:, r], intake[:, r], shoot[:, r], ramp[:, r] = self.scripted(r)
 

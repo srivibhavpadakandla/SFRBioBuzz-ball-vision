@@ -25,6 +25,7 @@ import org.firstinspires.ftc.teamcode.robot.fsd.CycleBrain;
 import org.firstinspires.ftc.teamcode.robot.fsd.DriveAction;
 import org.firstinspires.ftc.teamcode.robot.fsd.DriveLogger;
 import org.firstinspires.ftc.teamcode.robot.fsd.FsdDriver;
+import org.firstinspires.ftc.teamcode.robot.fsd.MatchClock;
 import org.firstinspires.ftc.teamcode.robot.fsd.WorldState;
 
 import bass.BassPlanner;
@@ -80,7 +81,10 @@ public abstract class CompTeleOpBase extends OpMode {
     private Pose returnPose;
 
     /** Self-driving: gamepad1 A holds the scripted cycle, dpad up holds the network. Any stick takes over. */
-    private static final double TELEOP_SECONDS = 120;
+    private final MatchClock clock = new MatchClock();
+    private MatchClock.Phase lastPhase = MatchClock.Phase.WAITING;
+    /** Self-driving counts us parked this close to the park spot, and stops re-planning. */
+    private static final double SELF_PARKED_IN = 4;
     private HiveVision hiveVision;
     private FsdDriver fsd;
     private boolean fsdWasDriving = false;
@@ -131,6 +135,7 @@ public abstract class CompTeleOpBase extends OpMode {
         robot.limelight.start();
         loopTimer.reset();
         runtime.reset();
+        clock.start(runtime.seconds());
     }
 
     @Override
@@ -154,7 +159,8 @@ public abstract class CompTeleOpBase extends OpMode {
         if (turret.isZeroAGuess()) {
             telemetry.addLine("TURRET ZERO NOT FOUND: aim may be off, re-zero it by hand");
         }
-        telemetry.addData("Run time", runtime.toString());
+        telemetry.addData("Match clock", clock.describe(runtime.seconds()));
+        warnDriverOfPhase();
         //telemetry.addData("Turret pos", robot.turretServo.getPosition());
         telemetry.addData("Turret mode", manualTurret ? "MANUAL" : "AUTO");
         telemetry.addData("Flywheel target / actual", "%.1f / %.1f ticks/s",
@@ -254,8 +260,40 @@ public abstract class CompTeleOpBase extends OpMode {
         }
     }
 
+    /** Buzzes gamepad 1 as ENDGAME (two blips) and the self-driving park time (three) begin. */
+    private void warnDriverOfPhase() {
+        MatchClock.Phase phase = clock.phase(runtime.seconds());
+        if (phase != lastPhase) {
+            if (phase == MatchClock.Phase.ENDGAME) {
+                gamepad1.rumbleBlips(2);
+            } else if (phase == MatchClock.Phase.PARK) {
+                gamepad1.rumbleBlips(3);
+            }
+            lastPhase = phase;
+        }
+    }
+
+    /**
+     * The last seconds of self-driving: plan a path to the park spot (around robots, dodging like
+     * auto-park) and stay there. Nothing is intaken or shot on the way.
+     */
+    private DriveAction parkForTheEnd(Pose here) {
+        double away = Math.hypot(here.x() - parkPt.x(), here.y() - parkPt.y());
+        if (pathAction == PathAction.PARK) {
+            superviseAutomaticMove(here);
+        } else if (away > SELF_PARKED_IN) {
+            avoidance.resetDodge();
+            startPathAction(PathAction.PARK);
+        }
+        return new DriveAction(parkPt.x(), parkPt.y(), parkPt.heading(), false, false, false,
+                away > SELF_PARKED_IN ? "parking for the end" : "parked");
+    }
+
     /** One loop of the scripted cycle or the network. Going to shoot uses the planner and dodging. */
     private DriveAction selfDrive(boolean scripted, WorldState world, Pose here) {
+        if (clock.phase(runtime.seconds()) == MatchClock.Phase.PARK) {
+            return parkForTheEnd(here);
+        }
         DriveAction step = scripted ? fsd.scripted(world, runtime.seconds()) : fsd.network(world);
         if (scripted && fsd.cyclePhase() == CycleBrain.Phase.GO_SHOOT) {
             if (pathAction != PathAction.BEST_SHOOT) {
@@ -308,7 +346,7 @@ public abstract class CompTeleOpBase extends OpMode {
             axial = 0.2;
         }
 
-        WorldState world = fsd.observe(TELEOP_SECONDS - runtime.seconds(), storage.getAmt(),
+        WorldState world = fsd.observe(clock.timeLeft(runtime.seconds()), storage.getAmt(),
                 hiveVision.getHiveTipState(allianceColor), intake.commandedLower());
         DriveLogger.Mode driveMode = DriveLogger.Mode.IDLE;
         DriveAction selfDriveStep = null;
