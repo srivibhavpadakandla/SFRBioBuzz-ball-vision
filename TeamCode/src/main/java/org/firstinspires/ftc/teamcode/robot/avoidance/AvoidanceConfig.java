@@ -8,9 +8,29 @@ import com.bylazar.configurables.annotations.Configurable;
  */
 @Configurable
 public class AvoidanceConfig {
-    // ---- Our robot and theirs, as circles around each centre ----
-    /** Our robot. Matches the radius the teleop gives the Bass planner. */
-    public static double OUR_RADIUS_IN = 11.5;
+    // ---- Our robot (a rectangle that turns with us) and theirs (a circle) ----
+    /**
+     * Half our length, front to back, and half our width. From the CAD (Main Copy 1): the frame is
+     * 16.7 x 18.4 in. Both are set to the longer side so it is right whichever way is forward. TUNE:
+     * set the real front-to-back and side-to-side halves once checked on the robot.
+     */
+    public static double OUR_HALF_LENGTH_IN = 9.2;
+    public static double OUR_HALF_WIDTH_IN = 9.2;
+    /** Our corner, centre to corner. Used where a direction is not known. */
+    public static double ourRadiusIn() {
+        return Math.hypot(OUR_HALF_LENGTH_IN, OUR_HALF_WIDTH_IN);
+    }
+    /**
+     * Centre to our edge along a direction given in our own frame (0 = straight ahead, left
+     * positive): the rectangle's size seen that way.
+     */
+    public static double ourExtentIn(double robotFrameAngleRad) {
+        double c = Math.abs(Math.cos(robotFrameAngleRad));
+        double s = Math.abs(Math.sin(robotFrameAngleRad));
+        double alongLength = c < 1e-9 ? Double.POSITIVE_INFINITY : OUR_HALF_LENGTH_IN / c;
+        double alongWidth = s < 1e-9 ? Double.POSITIVE_INFINITY : OUR_HALF_WIDTH_IN / s;
+        return Math.min(alongLength, alongWidth);
+    }
     /** Another robot, centre to bumper. 18 in square robots are 9 to 12.7 in. TUNE */
     public static double OTHER_RADIUS_IN = 10.0;
 
@@ -61,6 +81,14 @@ public class AvoidanceConfig {
     /** Sightings this close to a field wall or a field structure are not robots. */
     public static double FIELD_EDGE_MARGIN_IN = 3.0;
     public static double FIELD_SIZE_IN = 141.5;
+
+    // ---- Where a moving robot is going ----
+    /** A robot slower than this is treated as standing still. */
+    public static double MOVING_SPEED_IN_S = 4.0;
+    /** A moving robot is also kept out of where it will be over this many seconds... */
+    public static double PREDICT_HORIZON_S = 1.5;
+    /** ...checked at this spacing. */
+    public static double PREDICT_STEP_S = 0.5;
 
     // ---- Path following in teleop (auto park, best shoot spot) ----
     /** A planned path that passes closer than this to a robot's centre is blocked and re-planned. */

@@ -226,7 +226,7 @@ public abstract class AutoBase extends OpMode {
                 })
                 .setExecute(() -> {
                     Pose here = drivetrain.follower.pose();
-                    switch (avoidance.step(here.x(), here.y(), target.x(), target.y(),
+                    switch (avoidance.step(here.x(), here.y(), here.heading(), target.x(), target.y(),
                             drivetrain.getLastPlannedPoints(), autoTimer.seconds())) {
                         case DODGE:
                             dodged[0] = true;

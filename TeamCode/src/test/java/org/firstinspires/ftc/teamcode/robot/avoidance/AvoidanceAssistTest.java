@@ -11,7 +11,7 @@ import java.util.List;
 public class AvoidanceAssistTest {
     private static final double EPS = 1e-6;
     // Centre-to-centre distance at which the bodies touch.
-    private static final double TOUCHING = AvoidanceConfig.OUR_RADIUS_IN + AvoidanceConfig.OTHER_RADIUS_IN;
+    private static final double TOUCHING = AvoidanceConfig.OUR_HALF_LENGTH_IN + AvoidanceConfig.OTHER_RADIUS_IN;
 
     private static List<double[]> robotAt(double x, double y) {
         return Collections.singletonList(new double[] {x, y});

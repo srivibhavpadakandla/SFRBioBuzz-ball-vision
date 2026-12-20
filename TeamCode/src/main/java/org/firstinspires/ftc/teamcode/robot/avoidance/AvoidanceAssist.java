@@ -61,7 +61,8 @@ public final class AvoidanceAssist {
             double ahead = dx * cos + dy * sin;
             double toLeft = -dx * sin + dy * cos;
             double dist = Math.hypot(ahead, toLeft);
-            double gap = dist - AvoidanceConfig.OUR_RADIUS_IN - AvoidanceConfig.OTHER_RADIUS_IN;
+            // Our rectangle seen in the direction of the other robot, plus its radius.
+            double gap = dist - AvoidanceConfig.ourExtentIn(Math.atan2(toLeft, ahead)) - AvoidanceConfig.OTHER_RADIUS_IN;
             nearestGap = Math.min(nearestGap, gap);
             if (gap >= AvoidanceConfig.SLOW_START_GAP_IN || dist < 1e-6) {
                 continue;

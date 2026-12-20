@@ -138,7 +138,7 @@ public class AvoidanceMappingTest {
                     points.get(i - 1)[0], points.get(i - 1)[1], points.get(i)[0], points.get(i)[1]));
         }
         assertTrue("path keeps clear of the robot, closest " + closest,
-                closest >= AvoidanceConfig.OTHER_RADIUS_IN + AvoidanceConfig.OUR_RADIUS_IN - 1);
+                closest >= AvoidanceConfig.OTHER_RADIUS_IN + AvoidanceConfig.ourRadiusIn() - 1);
     }
 
     @Test

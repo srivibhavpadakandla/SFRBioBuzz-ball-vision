@@ -82,12 +82,12 @@ public class RobotAvoidance {
      *
      * @param goalX where the drive is going, or NaN when holding still
      */
-    public DodgeController.Action step(double robotX, double robotY, double goalX, double goalY,
+    public DodgeController.Action step(double robotX, double robotY, double headingRad, double goalX, double goalY,
                                        List<double[]> pathPoints, double nowS) {
         if (!enabled) {
             return DodgeController.Action.CONTINUE;
         }
-        return dodge.step(robotX, robotY, goalX, goalY, tracker.confirmed(), pathPoints, nowS);
+        return dodge.step(robotX, robotY, headingRad, goalX, goalY, tracker.confirmed(), pathPoints, nowS);
     }
 
     /** Where to drive to get out of the way, after {@link #step} returned DODGE. */

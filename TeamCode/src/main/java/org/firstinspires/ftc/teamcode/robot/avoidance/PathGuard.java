@@ -33,11 +33,14 @@ public class PathGuard {
         return areas;
     }
 
-    /** Replaces the robots the planner avoids. The field's own obstacles are always kept. */
+    /**
+     * Replaces the robots the planner avoids. A moving robot is also kept out of where it is
+     * going over the next PREDICT_HORIZON_S. The field's own obstacles are always kept.
+     */
     public void setRobots(List<double[]> robots) {
         List<Obstacle> all = new ArrayList<>(fieldObstacles);
         double r = AvoidanceConfig.OTHER_RADIUS_IN;
-        for (double[] robot : robots) {
+        for (double[] robot : withPredictions(robots)) {
             all.add(new Obstacle(new Node2D(robot[0] - r, robot[1] - r), 2 * r, 2 * r,
                     configuration.effectiveRobotRadius));
         }
@@ -52,6 +55,7 @@ public class PathGuard {
         if (pathPoints == null || pathPoints.isEmpty() || robots.isEmpty()) {
             return false;
         }
+        robots = withPredictions(robots);
         int nearest = 0;
         double nearestDist = Double.POSITIVE_INFINITY;
         for (int i = 0; i < pathPoints.size(); i++) {
@@ -76,6 +80,29 @@ public class PathGuard {
             ay = by;
         }
         return false;
+    }
+
+    /**
+     * The robots, plus where each moving one will be every PREDICT_STEP_S up to PREDICT_HORIZON_S
+     * if it keeps its speed and direction, stopping at the field wall. Robots are {x, y} or
+     * {x, y, vx, vy}; a robot without a speed is taken to be standing still.
+     */
+    public static List<double[]> withPredictions(List<double[]> robots) {
+        List<double[]> out = new ArrayList<>();
+        double size = AvoidanceConfig.FIELD_SIZE_IN;
+        for (double[] r : robots) {
+            out.add(new double[] {r[0], r[1]});
+            if (r.length < 4 || Math.hypot(r[2], r[3]) < AvoidanceConfig.MOVING_SPEED_IN_S) {
+                continue;
+            }
+            for (double t = AvoidanceConfig.PREDICT_STEP_S; t <= AvoidanceConfig.PREDICT_HORIZON_S + 1e-9;
+                 t += AvoidanceConfig.PREDICT_STEP_S) {
+                double px = Math.max(0, Math.min(size, r[0] + r[2] * t));
+                double py = Math.max(0, Math.min(size, r[1] + r[3] * t));
+                out.add(new double[] {px, py});
+            }
+        }
+        return out;
     }
 
     static double distToSegment(double px, double py, double ax, double ay, double bx, double by) {

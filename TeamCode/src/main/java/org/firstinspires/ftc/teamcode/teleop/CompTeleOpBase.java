@@ -214,7 +214,7 @@ public abstract class CompTeleOpBase extends OpMode {
     private void superviseAutomaticMove(Pose here) {
         Pose goal = goalOf(pathAction, here);
         // A return is a straight hop, not the last Bass path: there is no planned path to check.
-        DodgeController.Action action = avoidance.step(here.x(), here.y(), goal.x(), goal.y(),
+        DodgeController.Action action = avoidance.step(here.x(), here.y(), here.heading(), goal.x(), goal.y(),
                 pathAction == PathAction.RETURN ? null : drivetrain.getLastPlannedPoints(), runtime.seconds());
         switch (action) {
             case DODGE:
@@ -299,7 +299,7 @@ public abstract class CompTeleOpBase extends OpMode {
             // Standing still. Get out of the way of a robot coming at us, then come back here.
             // Not while shooting: the driver is holding a fire button and wants the robot still.
             DodgeController.Action action = firingHeld ? DodgeController.Action.CONTINUE
-                    : avoidance.step(here.x(), here.y(), Double.NaN, Double.NaN, null, runtime.seconds());
+                    : avoidance.step(here.x(), here.y(), here.heading(), Double.NaN, Double.NaN, null, runtime.seconds());
             if (action == DodgeController.Action.DODGE) {
                 returnPose = here;
                 pathAction = PathAction.RETURN;
