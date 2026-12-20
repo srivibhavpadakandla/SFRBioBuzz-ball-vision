@@ -18,7 +18,14 @@ import org.firstinspires.ftc.teamcode.robot.Storage;
 import org.firstinspires.ftc.teamcode.robot.Trigger;
 import org.firstinspires.ftc.teamcode.robot.Turret;
 import org.firstinspires.ftc.teamcode.robot.avoidance.DodgeController;
+import org.firstinspires.ftc.teamcode.robot.avoidance.PathGuard;
 import org.firstinspires.ftc.teamcode.robot.avoidance.RobotAvoidance;
+import org.firstinspires.ftc.teamcode.robot.HiveVision;
+import org.firstinspires.ftc.teamcode.robot.fsd.CycleBrain;
+import org.firstinspires.ftc.teamcode.robot.fsd.DriveAction;
+import org.firstinspires.ftc.teamcode.robot.fsd.DriveLogger;
+import org.firstinspires.ftc.teamcode.robot.fsd.FsdDriver;
+import org.firstinspires.ftc.teamcode.robot.fsd.WorldState;
 
 import bass.BassPlanner;
 import bass.config.Configuration;
@@ -72,6 +79,12 @@ public abstract class CompTeleOpBase extends OpMode {
     /** Where the robot was standing when it moved out of another robot's way, to go back to. */
     private Pose returnPose;
 
+    /** Self-driving: gamepad1 A holds the scripted cycle, dpad up holds the network. Any stick takes over. */
+    private static final double TELEOP_SECONDS = 120;
+    private HiveVision hiveVision;
+    private FsdDriver fsd;
+    private boolean fsdWasDriving = false;
+
 
     protected CompTeleOpBase(RobotConfig.AllianceColor allianceColor) {
         this.allianceColor = allianceColor;
@@ -103,6 +116,9 @@ public abstract class CompTeleOpBase extends OpMode {
         storage.setAmt(dataStorage.getStorageCount());
         planner = new BassPlanner(configuration);
         avoidance = new RobotAvoidance(hardwareMap, configuration);
+        hiveVision = new HiveVision(robot);
+        fsd = new FsdDriver(drivetrain, avoidance, new PathGuard(configuration).fieldStructureAreas(),
+                allianceColor, getClass().getSimpleName());
         telemetry.addLine("Initialized");
         telemetry.addLine(avoidance.hasCamera() ? "Robot avoidance camera: " + (avoidance.isEnabled() ? "ON" : "OFF in config")
                 : "Robot avoidance camera: OFF, " + avoidance.problem());
@@ -112,6 +128,7 @@ public abstract class CompTeleOpBase extends OpMode {
     @Override
     public void start() {
         turret.restartTimer();
+        robot.limelight.start();
         loopTimer.reset();
         runtime.reset();
     }
@@ -174,6 +191,9 @@ public abstract class CompTeleOpBase extends OpMode {
         if (avoidance != null) {
             avoidance.close();
         }
+        if (fsd != null) {
+            fsd.close();
+        }
     }
 
     public static double applyDeadband(double value) {
@@ -234,6 +254,23 @@ public abstract class CompTeleOpBase extends OpMode {
         }
     }
 
+    /** One loop of the scripted cycle or the network. Going to shoot uses the planner and dodging. */
+    private DriveAction selfDrive(boolean scripted, WorldState world, Pose here) {
+        DriveAction step = scripted ? fsd.scripted(world, runtime.seconds()) : fsd.network(world);
+        if (scripted && fsd.cyclePhase() == CycleBrain.Phase.GO_SHOOT) {
+            if (pathAction != PathAction.BEST_SHOOT) {
+                avoidance.resetDodge();
+                startPathAction(PathAction.BEST_SHOOT);
+            } else {
+                superviseAutomaticMove(here);
+            }
+            return step;
+        }
+        pathAction = PathAction.NONE;
+        fsd.execute(step, world);
+        return step;
+    }
+
     private void hopToEscape(Pose here) {
         double[] spot = avoidance.escapePoint();
         drivetrain.followPath(drivetrain.hop(here, spot[0], spot[1]));
@@ -265,10 +302,15 @@ public abstract class CompTeleOpBase extends OpMode {
         boolean manualReZero = gamepad2.left_bumper;
         boolean turretGoToZero = gamepad2.right_bumper;
         double ifManualTurretControlVal = -(gamepad2.left_stick_x) / 4;
+        boolean scriptedHeld = gamepad1.a;
+        boolean networkHeld = gamepad1.dpad_up && fsd.hasNetwork();
         if (getFlowerSlowSpeed) {
             axial = 0.2;
         }
 
+        WorldState world = fsd.observe(TELEOP_SECONDS - runtime.seconds(), storage.getAmt(),
+                hiveVision.getHiveTipState(allianceColor));
+        DriveLogger.Mode driveMode = DriveLogger.Mode.IDLE;
         Pose here = drivetrain.follower.pose();
         boolean alreadyParked = Math.hypot(here.x() - parkPt.x(), here.y() - parkPt.y()) < ALREADY_PARKED_INCHES;
         boolean driverMoving = axial != 0.0 || lateral != 0.0 || yaw != 0.0;
@@ -287,6 +329,12 @@ public abstract class CompTeleOpBase extends OpMode {
             pathAction = PathAction.NONE; // the driver took over
             avoidance.resetDodge();
             drivetrain.drive(axial, lateral, yaw);
+            driveMode = DriveLogger.Mode.DRIVER;
+        } else if (scriptedHeld || networkHeld) {
+            DriveAction step = selfDrive(scriptedHeld, world, here);
+            intakeWanted |= step.intake;
+            fireRequestedFullSafety |= step.shoot;
+            driveMode = scriptedHeld ? DriveLogger.Mode.SCRIPTED : DriveLogger.Mode.NETWORK;
         } else if (pathAction != PathAction.NONE) {
             superviseAutomaticMove(here);
         } else if (!drivetrain.follower.following()) {
@@ -386,6 +434,20 @@ public abstract class CompTeleOpBase extends OpMode {
         }
 
         lastTurretModeButton = turretModeButton;
+        boolean selfDriving = driveMode == DriveLogger.Mode.SCRIPTED || driveMode == DriveLogger.Mode.NETWORK;
+        if (fsdWasDriving && !selfDriving) {
+            fsd.release();
+            if (!driverMoving && pathAction == PathAction.NONE) {
+                drivetrain.follower.stop(); // let go of the button: stop where we are
+            }
+        }
+        fsdWasDriving = selfDriving;
+        if (driveMode == DriveLogger.Mode.IDLE && intakeWanted) {
+            driveMode = DriveLogger.Mode.DRIVER; // standing still but working the intake is still driving
+        }
+        fsd.record(runtime.seconds(), driveMode, world, axial, lateral, yaw, intakeWanted,
+                fireRequestedFullSafety || fireWithLauncherSafety || fireNoSafety);
+        telemetry.addData("Self-driving", fsd.status());
         telemetry.addData("Drive axial / lateral / yaw", "%.2f / %.2f / %.2f",
                 axial, lateral, yaw);
     }
