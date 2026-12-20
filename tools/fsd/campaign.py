@@ -31,7 +31,7 @@ SETTINGS = ((1.0, 0.3), (1.3, 0.3), (1.0, 0.8))  # (opponent skill, chance of a 
 
 def play(make_policy):
     """Means per match over the fixed test matches. value = winning margin (our alliance's points
-    minus theirs, fouls included), with a small cost for bumping."""
+    minus theirs, fouls included), with a small cost for bumping and extra credit for parking."""
     totals = []
     for skill, defense in SETTINGS:
         field = sim.Field(TEST_MATCHES, seed=TEST_SEED, opponent_skill=skill, defense=defense)
@@ -46,7 +46,7 @@ def play(make_policy):
     r = {k: float(np.mean([t[k] for t in totals])) for k in totals[0]}
     r["bumps"] = r["contacts"]
     r["margin"] = r["points"] - r["opp_points"]
-    r["value"] = r["margin"] - 0.2 * r["bumps"]
+    r["value"] = r["margin"] - 0.2 * r["bumps"] + sim.PARK_VALUE * r["parked"]
     return r
 
 

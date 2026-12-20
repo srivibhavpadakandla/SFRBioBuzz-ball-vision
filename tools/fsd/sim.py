@@ -63,6 +63,10 @@ HUMAN_ENTRY_S = 1.5  # the human player enters one NECTAR this often
 AUTO_TIP_CHANCE = 0.4    # 39% of alliances tip in AUTO
 FLOWER_SHOT_CHANCE = 0.02  # 1% of alliances ever score a FLOWER
 PARK_CHANCE = 0.9        # 94% of alliances score TELEOP park points
+# Parking only scores on the very last step, so training adds a pull toward the park zone in
+# the last PARK_WINDOW_S and a bonus for ending parked. PARK_VALUE is what one park is worth
+# when picking the best network, on top of its 5 real points.
+PARK_WINDOW_S, PARK_PULL, PARK_BONUS, PARK_VALUE = 10.0, 0.3, 15.0, 10.0
 
 # Hive cells (Drivetrain.getPedroDistanceToHive): [team][garden cell, park cell].
 CELLS = np.array([[[59.556, 53.84], [59.556, 80.759]], [[85.2165, 53.84], [85.2165, 80.759]]])
@@ -81,6 +85,7 @@ GARDEN_ZONE = np.array([[0, 0, 12, 30], [129.5, 0, 141.5, 30]])
 LOADING = np.array([[0, 86, 11, 109], [130.5, 37, 141.5, 60]])                   # park zones
 PARK_OVERLAP = 8.0   # parked when our body (not just our centre) is over the zone
 PARK_SPOTS = np.array([[10.4, 97.2], [131.1, 48.4]])  # CompTeleOpBase parkPt
+PARTNER_PARK = PARK_SPOTS + np.array([[0, 18.0], [0, -18.0]])  # the zone fits both robots
 TEAM = np.array([0, 0, 1, 1])
 FLOOR, FLIGHT, AWAY = 0, 1, 2
 
@@ -254,7 +259,8 @@ class Field:
             block = 0.5 * (self.pos[:, 0] + self.shoot_spot(0))
             target = np.where(self.defender[:, None], block, target)
         park = ((MATCH_S - self.t) < 8) & self.parks[:, r]
-        target = np.where(park[:, None], PARK_SPOTS[team], target)
+        spot = PARTNER_PARK[team] if r % 2 else PARK_SPOTS[team]  # robots 1 and 3 are partners
+        target = np.where(park[:, None], spot, target)
         intake &= ~park
         return target, face, intake, shoot, np.zeros(self.n, bool)
 
@@ -323,6 +329,7 @@ class Field:
         new_contact = np.zeros((n, ROBOTS), bool)
         collected, flowered, scored, wasted = (np.zeros((n, ROBOTS), int) for _ in range(4))
         h0 = self.head[:, 0].copy()
+        park_d0 = np.linalg.norm(self.pos[:, 0] - PARK_SPOTS[0], axis=1)
         for _ in range(SUBSTEPS):
             dt = DT / SUBSTEPS
             self.set_ramp(ramp, dt)
@@ -350,9 +357,12 @@ class Field:
         end, parked = self.final_score()
         pts += np.where(done[:, None], end, 0)
         parked &= done
+        closing = (MATCH_S - self.t) < PARK_WINDOW_S
+        park_d1 = np.linalg.norm(self.pos[:, 0] - PARK_SPOTS[0], axis=1)
         reward = (pts[:, 0] - OPP_WEIGHT * pts[:, 1]
                   + 3 * scored[:, 0] + 0.3 * collected[:, 0] + 0.6 * flowered[:, 0]
-                  - 2 * new_contact[:, 0] - 0.5 * wasted[:, 0])
+                  - 2 * new_contact[:, 0] - 0.5 * wasted[:, 0]
+                  + PARK_PULL * closing * (park_d0 - park_d1) + PARK_BONUS * parked)
         info = {"tips": team_tips[:, 0], "scored": scored[:, 0], "contacts": new_contact[:, 0],
                 "opp_tips": team_tips[:, 1], "flower": flowered[:, 0], "parked": parked,
                 "points": pts[:, 0], "opp_points": pts[:, 1], "fouls": fouls[:, 0],

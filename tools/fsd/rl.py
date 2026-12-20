@@ -228,8 +228,8 @@ def train(args):
         if update % args.eval_every == 0 or update == args.updates:
             r = run_matches(network_policy(agent.actor, device), 256, 1, 999)
             report("check", r)
-            if r["points"] - r["opp_points"] - 0.2 * r["contacts"] > best:
-                best = r["points"] - r["opp_points"] - 0.2 * r["contacts"]
+            if r["points"] - r["opp_points"] - 0.2 * r["contacts"] + sim.PARK_VALUE * r["parked"] > best:
+                best = r["points"] - r["opp_points"] - 0.2 * r["contacts"] + sim.PARK_VALUE * r["parked"]
                 save(agent.actor, args.out)
                 print(f"  saved {args.out}")
     if getattr(args, "final_eval", True):
