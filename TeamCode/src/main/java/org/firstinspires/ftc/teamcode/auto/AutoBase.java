@@ -38,6 +38,8 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 import bass.BassPlanner;
+import org.firstinspires.ftc.teamcode.robot.avoidance.AvoidanceConfig;
+import org.firstinspires.ftc.teamcode.robot.avoidance.RobotAvoidance;
 import bass.config.Configuration;
 import bass.geometry.Node2D;
 import bass.mapping.Bounds;
@@ -140,6 +142,8 @@ public abstract class AutoBase extends OpMode {
     protected Turret turret;
     protected ShooterConfig shooterConfig;
     protected HiveVision hiveVision;
+    protected RobotAvoidance avoidance;
+    private String dodgeMessage;
     private Lights lights;
     private Storage storage;
 
@@ -178,25 +182,72 @@ public abstract class AutoBase extends OpMode {
         });
     }
     protected Command driveToLinear(Pose target, double timeLimit) {
-        return lazy(() -> {
-            Pose pose = drivetrain.follower.pose();
-            Path path = drivetrain.bassToPath(pose, target, bassPlanner); // planned once: it is slow
-            if (path == null) {
-                return holdWithNoPath(pose, target);
-            }
-            return drivetrain.followPath(path.linear(pose, target), timeLimit);
-        });
+        return driveTo(target, false, timeLimit);
     }
 
     protected Command driveToTangent(Pose target, double timeLimit) {
+        return driveTo(target, true, timeLimit);
+    }
+
+    private Command driveTo(Pose target, boolean tangent, double timeLimit) {
         return lazy(() -> {
             Pose pose = drivetrain.follower.pose();
-            Path path = drivetrain.bassToPath(pose, target, bassPlanner); // planned once: it is slow
+            Path path = planAroundRobots(pose, target, tangent); // planned once unless a robot gets in the way: it is slow
             if (path == null) {
                 return holdWithNoPath(pose, target);
             }
-            return drivetrain.followPath(path.tangent(), timeLimit);
+            return avoidingDrive(path, target, tangent, timeLimit);
         });
+    }
+
+    /** Bass path to target around the field and any robots seen, or null when there is no route. */
+    private Path planAroundRobots(Pose from, Pose target, boolean tangent) {
+        avoidance.prepareForPlanning();
+        Path path = drivetrain.bassToPath(from, target, bassPlanner);
+        if (path == null) {
+            return null;
+        }
+        return tangent ? path.tangent() : path.linear(from, target);
+    }
+
+    /**
+     * Follows a path to target. If a robot comes at us it steps out of the way, then plans to the
+     * same target again and finishes the drive; if one stands on the path it plans around it.
+     * A drive that had to dodge may run AUTO_DODGE_EXTRA_TIME_S past its time limit.
+     */
+    private Command avoidingDrive(Path firstPath, Pose target, boolean tangent, double timeLimit) {
+        final ElapsedTime driveTimer = new ElapsedTime();
+        final boolean[] dodged = {false};
+        return Command.build()
+                .setStart(() -> {
+                    avoidance.resetDodge();
+                    drivetrain.followPath(firstPath);
+                    driveTimer.reset();
+                })
+                .setExecute(() -> {
+                    Pose here = drivetrain.follower.pose();
+                    switch (avoidance.step(here.x(), here.y(), target.x(), target.y(),
+                            drivetrain.getLastPlannedPoints(), autoTimer.seconds())) {
+                        case DODGE:
+                            dodged[0] = true;
+                            double[] spot = avoidance.escapePoint();
+                            drivetrain.followPath(drivetrain.hop(here, spot[0], spot[1]));
+                            dodgeMessage = String.format(Locale.US, "at %.1f s", autoTimer.seconds());
+                            break;
+                        case REPLAN:
+                        case RESUME:
+                            Path again = planAroundRobots(here, target, tangent);
+                            if (again != null) {
+                                drivetrain.followPath(again);
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                })
+                .setDone(() -> (!avoidance.isDodging() && !drivetrain.follower.isBusy())
+                        || driveTimer.seconds() > timeLimit + (dodged[0] ? AvoidanceConfig.AUTO_DODGE_EXTRA_TIME_S : 0))
+                .setEnd(endCondition -> drivetrain.follower.stop());
     }
 
     /** Bass gave no route. The robot waits where it is, and the Driver Station says so. */
@@ -350,6 +401,7 @@ public abstract class AutoBase extends OpMode {
         }
         initPoses(p);
         initBass(ALLIANCE, AUTO_SIDE);
+        avoidance = new RobotAvoidance(hardwareMap, configuration);
 
         Scheduler.reset();
 
@@ -404,6 +456,7 @@ public abstract class AutoBase extends OpMode {
         turret.updateTurret();
         storage.readBeamBreaks();
         launcher.setLauncher();
+        avoidance.update(pose.x(), pose.y(), pose.heading(), autoTimer.seconds());
         Scheduler.execute();
         boolean feeding = false;
         if (triggerWanted) {
@@ -425,6 +478,13 @@ public abstract class AutoBase extends OpMode {
         }
         if (noPathMessage != null) {
             telemetry.addData("NO PATH", noPathMessage);
+        }
+        telemetry.addData("Avoidance", avoidance.isEnabled()
+                ? String.format(Locale.US, "ON, %d robot(s) mapped%s", avoidance.robots().size(),
+                        avoidance.isDodging() ? ", MOVING OUT OF THE WAY" : "")
+                : "OFF, " + avoidance.problem());
+        if (dodgeMessage != null) {
+            telemetry.addData("Last dodge", dodgeMessage);
         }
         telemetry.update();
     }
@@ -451,6 +511,9 @@ public abstract class AutoBase extends OpMode {
         }
         if (robot != null && robot.limelight != null) {
             robot.limelight.stop();
+        }
+        if (avoidance != null) {
+            avoidance.close();
         }
     }
 

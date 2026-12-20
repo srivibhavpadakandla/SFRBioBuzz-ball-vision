@@ -97,14 +97,19 @@ public class Drivetrain {
         Pose targetPoseChangedHeading = p.of(currentPose.x(), currentPose.y(), targetHeading);
         follower.hold(targetPoseChangedHeading);
     }
-    public void drivetrainGoToBestShoot(Pose currentPose, RobotConfig.AllianceColor allianceColor, BassPlanner planner) {
+    /** The nearer of the two best shooting spots for this alliance. */
+    public Pose bestShootTarget(Pose currentPose, RobotConfig.AllianceColor allianceColor) {
         Pose closeShoot = p.of(57.56, 30.09, 90);
         Pose farShoot = p.mirrorY(70.75).of(57.56, 30.09, 90);
         if (allianceColor == RobotConfig.AllianceColor.BLUE) {
             closeShoot = p.mirrorX(70.75).of(57.56, 30.09, 90);
             farShoot = p.mirrorX(70.75).mirrorY(70.75).of(57.56, 30.09, 90);
         }
-        Pose resultTarget = distTo(currentPose, closeShoot) < distTo(currentPose, farShoot) ? closeShoot : farShoot;
+        return distTo(currentPose, closeShoot) < distTo(currentPose, farShoot) ? closeShoot : farShoot;
+    }
+
+    public void drivetrainGoToBestShoot(Pose currentPose, RobotConfig.AllianceColor allianceColor, BassPlanner planner) {
+        Pose resultTarget = bestShootTarget(currentPose, allianceColor);
         Path possiblePath = bassToPath(currentPose, resultTarget, planner);
         if (possiblePath == null) {
             drivetrainAllignToHive(currentPose, allianceColor);
@@ -167,6 +172,11 @@ public class Drivetrain {
                 })
                 .setDone(() -> !follower.isBusy() || driveTimer.seconds() > timeLimit)
                 .setEnd(endCondition -> follower.stop());
+    }
+
+    /** A short straight move that keeps the current heading: used to get out of another robot's way. */
+    public Path hop(Pose from, double toX, double toY) {
+        return line(from, p.of(toX, toY, Math.toDegrees(from.heading()))).constant(from);
     }
 
     public void followPath(Path path) {

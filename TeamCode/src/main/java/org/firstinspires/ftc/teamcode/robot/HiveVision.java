@@ -22,69 +22,73 @@ public class HiveVision {
 
     }
 
-    private void getAllResults() {
-        
+    /** Our hive tag seen biggest this frame (closest and most face-on), or -1 when none. */
+    public int seenTagId = -1;
+    /** Where that tag is, e.g. "RED hive, audience CELL". */
+    public String seenTagDescription = "none";
+
+    /**
+     * Reads the tags on our own alliance's hive only (see {@link HiveTags}). The other hive's tags,
+     * and any other tag, are ignored. tx, ty and distance come from our largest tag in view.
+     */
+    private void getAllResults(RobotConfig.AllianceColor allianceColor) {
+        seenTagId = -1;
+        seenTagDescription = "none";
         LLResult result = robot.limelight.getLatestResult();
-
-        if (result != null && result.isValid()) {
-
-            List<LLResultTypes.FiducialResult> fiducials = result.getFiducialResults();
-
-            for (LLResultTypes.FiducialResult fiducial : fiducials) {
-                int tagId = fiducial.getFiducialId(); // Retrieve AprilTag ID
-                if (tagId == 34 || tagId == 35 || tagId == 36 || tagId == 37) {
-                    tx = fiducial.getTargetXDegrees();
-                    ty = fiducial.getTargetYDegrees();
-                } else if (tagId == 38 || tagId == 39 || tagId == 40 || tagId == 41) {
-                    tx = fiducial.getTargetXDegrees();
-                    ty = fiducial.getTargetYDegrees();
-                    distance = fiducial.getRobotPoseTargetSpace().getPosition().z;
-                } else if (tagId == 42 || tagId == 43 || tagId == 44 || tagId == 45) {
-                    tx = fiducial.getTargetXDegrees();
-                    ty = fiducial.getTargetYDegrees();
-                } else if (tagId == 30 || tagId == 31 || tagId == 32 || tagId == 33) {
-                    tx = fiducial.getTargetXDegrees();
-                    ty = fiducial.getTargetYDegrees();
-                }
+        if (result == null || !result.isValid()) {
+            return;
+        }
+        LLResultTypes.FiducialResult best = null;
+        for (LLResultTypes.FiducialResult fiducial : result.getFiducialResults()) {
+            if (!HiveTags.isOurs(fiducial.getFiducialId(), allianceColor)) {
+                continue;
             }
+            if (best == null || fiducial.getTargetArea() > best.getTargetArea()) {
+                best = fiducial;
+            }
+        }
+        if (best == null) {
+            return;
+        }
+        id = best.getFiducialId();
+        seenTagId = id;
+        seenTagDescription = HiveTags.describe(id);
+        tx = best.getTargetXDegrees();
+        ty = best.getTargetYDegrees();
+        Pose3D inTagSpace = best.getRobotPoseTargetSpace();
+        if (inTagSpace != null && inTagSpace.getPosition() != null) {
+            distance = inTagSpace.getPosition().z;
         }
     }
 
-    public double getAverageTa() {
+    /** Average size of our own hive's tags in view, or 0 when none are. */
+    public double getAverageTa(RobotConfig.AllianceColor allianceColor) {
         LLResult result = robot.limelight.getLatestResult();
-
         if (result == null || !result.isValid()) {
             return 0;
         }
-
-        List<LLResultTypes.FiducialResult> fiducials =
-                result.getFiducialResults();
-
-        if (fiducials == null || fiducials.isEmpty()) {
-            return 0;
-        }
-
         double total = 0;
-
-        for (LLResultTypes.FiducialResult fiducial : fiducials) {
-            total += fiducial.getTargetArea();
+        int count = 0;
+        for (LLResultTypes.FiducialResult fiducial : result.getFiducialResults()) {
+            if (HiveTags.isOurs(fiducial.getFiducialId(), allianceColor)) {
+                total += fiducial.getTargetArea();
+                count++;
+            }
         }
-
-        return total / fiducials.size();
+        return count == 0 ? 0 : total / count;
     }
 
+    /** Horizontal angle (degrees) to our hive tag seen last. The old (tx + ty) / 2 mixed two axes. */
     public double getTargetHeading() {
-        return (tx + ty) / 2.0;
+        return tx;
     }
 
     public void updateRead (RobotConfig.AllianceColor allianceColor) {
-        //the input can either be "RED" or "BLUE"
-        //get latest results
-        getAllResults();
+        getAllResults(allianceColor);
         updateHiveTipState(allianceColor);
     }
 
-
+    /** Which side of our hive is tipped down: the CELL whose tags look bigger is closer to us. */
     private void updateHiveTipState(RobotConfig.AllianceColor allianceColor) {
         LLResult result = robot.limelight.getLatestResult();
         if (result == null || !result.isValid()) {
@@ -93,37 +97,21 @@ public class HiveVision {
         }
         double parkSideSizes = 0.0;
         double gardenSideSizes = 0.0;
-
-        List<LLResultTypes.FiducialResult> fiducials = result.getFiducialResults();
-
-        for (LLResultTypes.FiducialResult fiducial : fiducials) {
-
-            int tagId = fiducial.getFiducialId();
-
-            if (allianceColor == RobotConfig.AllianceColor.RED) {
-                if (tagId == 30 || tagId == 31 || tagId == 32 || tagId == 33) {
-                    parkSideSizes += fiducial.getTargetArea();
-                } else if (tagId == 34 || tagId == 35 || tagId == 36 || tagId == 37) {
-                    gardenSideSizes += fiducial.getTargetArea();
-                }
-            } else if (allianceColor == RobotConfig.AllianceColor.BLUE) {
-                if (tagId == 42 || tagId == 43 || tagId == 44 || tagId == 45) {
-                    gardenSideSizes += fiducial.getTargetArea();
-                } else if (tagId == 38 || tagId == 39 || tagId == 40 || tagId == 41) {
-                    parkSideSizes += fiducial.getTargetArea();
-                }
+        for (LLResultTypes.FiducialResult fiducial : result.getFiducialResults()) {
+            RobotConfig.TipState side = HiveTags.tipSideOf(fiducial.getFiducialId(), allianceColor);
+            if (side == RobotConfig.TipState.PARK) {
+                parkSideSizes += fiducial.getTargetArea();
+            } else if (side == RobotConfig.TipState.GARDEN) {
+                gardenSideSizes += fiducial.getTargetArea();
             }
         }
-
         if (parkSideSizes > gardenSideSizes) {
             tipState = RobotConfig.TipState.PARK;
-            return;
         } else if (parkSideSizes < gardenSideSizes) {
             tipState = RobotConfig.TipState.GARDEN;
-            return;
+        } else {
+            tipState = Drivetrain.getReversedPedroNaiveTipState(allianceColor);
         }
-
-        tipState = Drivetrain.getReversedPedroNaiveTipState(allianceColor);
     }
 
     public RobotConfig.TipState getHiveTipState(RobotConfig.AllianceColor color) {

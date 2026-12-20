@@ -18,7 +18,7 @@ import org.firstinspires.ftc.teamcode.robot.Storage;
 import org.firstinspires.ftc.teamcode.robot.Trigger;
 import org.firstinspires.ftc.teamcode.robot.Turret;
 import org.firstinspires.ftc.teamcode.robot.avoidance.AvoidanceAssist;
-import org.firstinspires.ftc.teamcode.robot.avoidance.AvoidanceConfig;
+import org.firstinspires.ftc.teamcode.robot.avoidance.DodgeController;
 import org.firstinspires.ftc.teamcode.robot.avoidance.RobotAvoidance;
 
 import bass.BassPlanner;
@@ -67,11 +67,11 @@ public abstract class CompTeleOpBase extends OpMode {
     private final Pose startPose = poseFactory.of(132.75, 133, 0);
 
     /** Which Bass drive the teleop started, so it can be re-planned when a robot blocks it. */
-    private enum PathAction { NONE, PARK, BEST_SHOOT }
+    private enum PathAction { NONE, PARK, BEST_SHOOT, RETURN }
     private RobotAvoidance avoidance;
     private PathAction pathAction = PathAction.NONE;
-    private final ElapsedTime replanTimer = new ElapsedTime();
-    private static final int BLOCKED_RUMBLE_MS = 150;
+    /** Where the robot was standing when it moved out of another robot's way, to go back to. */
+    private Pose returnPose;
 
 
     protected CompTeleOpBase(RobotConfig.AllianceColor allianceColor) {
@@ -105,7 +105,7 @@ public abstract class CompTeleOpBase extends OpMode {
         planner = new BassPlanner(configuration);
         avoidance = new RobotAvoidance(hardwareMap, configuration);
         telemetry.addLine("Initialized");
-        telemetry.addLine(avoidance.hasCamera() ? "Robot avoidance: ON (share/back on gamepad 1 toggles it)"
+        telemetry.addLine(avoidance.hasCamera() ? "Robot avoidance: ON (back on gamepad 1 toggles it)"
                 : "Robot avoidance: OFF, " + avoidance.problem());
         telemetry.update();
     }
@@ -113,14 +113,6 @@ public abstract class CompTeleOpBase extends OpMode {
     @Override
     public void start() {
         turret.restartTimer();
-        // Light bar on PlayStation controllers (does nothing on others): alliance colour.
-        if (allianceColor == RobotConfig.AllianceColor.RED) {
-            gamepad1.setLedColor(1, 0, 0, -1);
-            gamepad2.setLedColor(1, 0, 0, -1);
-        } else {
-            gamepad1.setLedColor(0, 0, 1, -1);
-            gamepad2.setLedColor(0, 0, 1, -1);
-        }
         loopTimer.reset();
         runtime.reset();
     }
@@ -153,7 +145,7 @@ public abstract class CompTeleOpBase extends OpMode {
                 targetVelocity, launcher.getCurrVelocity());
         telemetry.addData("Avoidance", avoidance.isEnabled()
                 ? String.format("ON, %d robot(s) mapped, %d sign(s) in view", avoidance.robots().size(), avoidance.lastFrameSightings())
-                : (avoidance.hasCamera() ? "OFF (share/back to turn on)" : "OFF, " + avoidance.problem()));
+                : (avoidance.hasCamera() ? "OFF (back to turn on)" : "OFF, " + avoidance.problem()));
         telemetry.addData("loop time", loopTimer.milliseconds());
         loopTimer.reset();
         telemetry.update();
@@ -191,27 +183,59 @@ public abstract class CompTeleOpBase extends OpMode {
         return Math.signum(val) * val * val;
     }
 
-    /** Plans a Bass path around the field and any robots seen, and starts following it. */
+    /** Plans a path around the field and any robots seen to the action's goal, and starts following it. */
     private void startPathAction(PathAction action) {
         avoidance.prepareForPlanning();
         pathAction = action;
-        replanTimer.reset();
+        Pose here = drivetrain.follower.pose();
         if (action == PathAction.PARK) {
-            drivetrain.followPath(drivetrain.bassToPath(drivetrain.follower.pose(), parkPt, planner));
+            drivetrain.followPath(drivetrain.bassToPath(here, parkPt, planner));
         } else if (action == PathAction.BEST_SHOOT) {
-            drivetrain.drivetrainGoToBestShoot(drivetrain.follower.pose(), allianceColor, planner);
+            drivetrain.drivetrainGoToBestShoot(here, allianceColor, planner);
+        } else if (action == PathAction.RETURN) {
+            // A dodge is one short straight step, so the way back is one too, keeping the heading.
+            drivetrain.followPath(drivetrain.hop(here, returnPose.x(), returnPose.y()));
         }
     }
 
-    /** While a Bass path is followed, plan again (at most every REPLAN_MIN_INTERVAL_S) if a robot is now on it. */
-    private void replanIfBlocked(Pose here) {
-        if (pathAction == PathAction.NONE || replanTimer.seconds() < AvoidanceConfig.REPLAN_MIN_INTERVAL_S) {
-            return;
+    private Pose goalOf(PathAction action, Pose here) {
+        if (action == PathAction.PARK) {
+            return parkPt;
+        } else if (action == PathAction.BEST_SHOOT) {
+            return drivetrain.bestShootTarget(here, allianceColor);
         }
-        if (avoidance.isPathBlocked(here.x(), here.y(), drivetrain.getLastPlannedPoints())) {
-            telemetry.addLine("PATH BLOCKED BY A ROBOT: re-planning");
-            startPathAction(pathAction);
+        return returnPose;
+    }
+
+    /**
+     * Runs while auto-park, best-shoot or a return is driving itself: dodges a robot coming at us,
+     * then carries on to the same goal; re-plans if a robot stands on the path.
+     */
+    private void superviseAutomaticMove(Pose here) {
+        Pose goal = goalOf(pathAction, here);
+        // A return is a straight hop, not the last Bass path: there is no planned path to check.
+        DodgeController.Action action = avoidance.step(here.x(), here.y(), goal.x(), goal.y(),
+                pathAction == PathAction.RETURN ? null : drivetrain.getLastPlannedPoints(), runtime.seconds());
+        switch (action) {
+            case DODGE:
+                hopToEscape(here);
+                break;
+            case REPLAN:
+            case RESUME:
+                startPathAction(pathAction);
+                break;
+            default:
+                if (avoidance.isDodging()) {
+                    telemetry.addLine("MOVING OUT OF A ROBOT'S WAY");
+                } else if (!drivetrain.follower.following()) {
+                    pathAction = PathAction.NONE; // arrived
+                }
         }
+    }
+
+    private void hopToEscape(Pose here) {
+        double[] spot = avoidance.escapePoint();
+        drivetrain.followPath(drivetrain.hop(here, spot[0], spot[1]));
     }
 
     private void updateGamepadReads() {
@@ -220,7 +244,7 @@ public abstract class CompTeleOpBase extends OpMode {
         double axial = applyDeadband(-gamepad1.left_stick_y);
         double lateral = applyDeadband(gamepad1.left_stick_x);
         double yaw = applyDeadband(gamepad1.right_stick_x);
-        boolean avoidanceToggleWasPressed = gamepad1.backWasPressed(); // share on PS, back on Logitech
+        boolean avoidanceToggleWasPressed = gamepad1.backWasPressed();
         boolean autoParkWasPressed = gamepad1.yWasPressed();
         boolean outtake = gamepad1.x;
         boolean intakeWanted = gamepad1.right_trigger > 0.1;
@@ -251,26 +275,37 @@ public abstract class CompTeleOpBase extends OpMode {
             avoidance.setEnabled(!avoidance.isEnabled());
             lights.tempNewColor(Lights.LightColor.AZURE, 0.3);
         }
+        boolean driverMoving = axial != 0.0 || lateral != 0.0 || yaw != 0.0;
+        boolean firingHeld = fireRequestedFullSafety || fireWithLauncherSafety || fireNoSafety;
         if (autoParkWasPressed && !alreadyParked) {
+            avoidance.resetDodge();
             startPathAction(PathAction.PARK);
         } else if (goToBestShootPressed) {
+            avoidance.resetDodge();
             startPathAction(PathAction.BEST_SHOOT);
         } else if (allignToHivePressed) {
             pathAction = PathAction.NONE;
+            avoidance.resetDodge();
             drivetrain.drivetrainAllignToHive(drivetrain.follower.pose(), allianceColor);
-        }
-        else {
-            boolean driverMoving = axial != 0.0 || lateral != 0.0 || yaw != 0.0;
-            if (!drivetrain.follower.following() || driverMoving) {
-                pathAction = PathAction.NONE; // the driver took over
-                // drive() takes lateral as right-positive; the assist works in forward/left.
-                AvoidanceAssist.Result assisted = avoidance.filterDrive(axial, -lateral, here.x(), here.y(), here.heading());
-                if (assisted.blockedShare >= AvoidanceConfig.RUMBLE_BLOCKED_SHARE && !gamepad1.isRumbling()) {
-                    gamepad1.rumble(BLOCKED_RUMBLE_MS);
-                }
-                drivetrain.drive(assisted.forward, -assisted.left, yaw);
+        } else if (driverMoving) {
+            pathAction = PathAction.NONE; // the driver took over
+            avoidance.resetDodge();
+            // drive() takes lateral as right-positive; the assist works in forward/left.
+            AvoidanceAssist.Result assisted = avoidance.filterDrive(axial, -lateral, here.x(), here.y(), here.heading());
+            drivetrain.drive(assisted.forward, -assisted.left, yaw);
+        } else if (pathAction != PathAction.NONE) {
+            superviseAutomaticMove(here);
+        } else if (!drivetrain.follower.following()) {
+            // Standing still. Get out of the way of a robot coming at us, then come back here.
+            // Not while shooting: the driver is holding a fire button and wants the robot still.
+            DodgeController.Action action = firingHeld ? DodgeController.Action.CONTINUE
+                    : avoidance.step(here.x(), here.y(), Double.NaN, Double.NaN, null, runtime.seconds());
+            if (action == DodgeController.Action.DODGE) {
+                returnPose = here;
+                pathAction = PathAction.RETURN;
+                hopToEscape(here);
             } else {
-                replanIfBlocked(here);
+                drivetrain.drive(0, 0, 0);
             }
         }
         if (overrideFlywheelRPM) {

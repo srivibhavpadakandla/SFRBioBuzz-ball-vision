@@ -24,8 +24,28 @@ public class AvoidanceConfig {
      * in the direction the driver is already leaning. 0 = only slow down.
      */
     public static double SLIDE_GAIN = 0.6;
-    /** Rumble gamepad 1 when the assist takes away at least this share of the driver's push. */
-    public static double RUMBLE_BLOCKED_SHARE = 0.5;
+
+    // ---- Dodging: get out of a robot's way, then carry on ----
+    /** Dodge when the gap to another robot is below this, whatever it is doing. TUNE */
+    public static double DODGE_GAP_IN = 6.0;
+    /** Dodge when a robot comes at us faster than this (in/s)... TUNE */
+    public static double DODGE_CLOSING_SPEED_IN_S = 8.0;
+    /** ...and would reach us within this many seconds. TUNE */
+    public static double DODGE_TIME_TO_CONTACT_S = 1.2;
+    /** How far one dodge moves the robot. */
+    public static double DODGE_STEP_IN = 20.0;
+    /** Extra room wanted between the bodies at the dodge spot. */
+    public static double DODGE_CLEARANCE_IN = 4.0;
+    /** Other robots' positions are looked at this far ahead when picking the dodge spot. */
+    public static double DODGE_LOOKAHEAD_S = 0.5;
+    /** A dodge ends when the robot is this close to the dodge spot... */
+    public static double DODGE_REACHED_IN = 3.0;
+    /** ...or after this long, whichever is first. Then it carries on with what it was doing. */
+    public static double DODGE_TIMEOUT_S = 1.5;
+    /** Most dodges in a row before carrying on anyway, so it cannot be herded forever. */
+    public static int MAX_DODGES_IN_A_ROW = 3;
+    /** Auto: a drive may run this much longer than its time limit to make up for dodging. */
+    public static double AUTO_DODGE_EXTRA_TIME_S = 2.5;
 
     // ---- Tracking what the camera sees ----
     /** Two sightings closer than this are the same robot. */
@@ -36,6 +56,8 @@ public class AvoidanceConfig {
     public static double FORGET_AFTER_S = 0.75;
     /** Weight of a new sighting in the smoothed position (0..1). */
     public static double POSITION_SMOOTHING = 0.5;
+    /** Weight of a new measurement in the smoothed velocity (0..1). */
+    public static double VELOCITY_SMOOTHING = 0.4;
     /** Sightings this close to a field wall or a field structure are not robots. */
     public static double FIELD_EDGE_MARGIN_IN = 3.0;
     public static double FIELD_SIZE_IN = 141.5;

@@ -13,6 +13,8 @@ public class ObstacleTracker {
     private static final class Track {
         double x;
         double y;
+        double vx;
+        double vy;
         int sightings;
         double lastSeenS;
 
@@ -47,8 +49,16 @@ public class ObstacleTracker {
                 tracks.add(new Track(point[0], point[1], nowS));
             } else {
                 double a = AvoidanceConfig.POSITION_SMOOTHING;
+                double oldX = nearest.x;
+                double oldY = nearest.y;
                 nearest.x += a * (point[0] - nearest.x);
                 nearest.y += a * (point[1] - nearest.y);
+                double dt = nowS - nearest.lastSeenS;
+                if (dt > 1e-3) {
+                    double b = AvoidanceConfig.VELOCITY_SMOOTHING;
+                    nearest.vx += b * ((nearest.x - oldX) / dt - nearest.vx);
+                    nearest.vy += b * ((nearest.y - oldY) / dt - nearest.vy);
+                }
                 nearest.sightings++;
                 nearest.lastSeenS = nowS;
             }
@@ -60,12 +70,12 @@ public class ObstacleTracker {
         }
     }
 
-    /** Robots to avoid now, as field {x, y}. */
+    /** Robots to avoid now, as field {x, y, vx, vy} (inches, inches per second). */
     public List<double[]> confirmed() {
         List<double[]> out = new ArrayList<>();
         for (Track t : tracks) {
             if (t.sightings >= AvoidanceConfig.CONFIRM_SIGHTINGS) {
-                out.add(new double[] {t.x, t.y});
+                out.add(new double[] {t.x, t.y, t.vx, t.vy});
             }
         }
         return out;

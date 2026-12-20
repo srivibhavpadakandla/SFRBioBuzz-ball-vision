@@ -20,6 +20,7 @@ import bass.config.Configuration;
 public class RobotAvoidance {
     private final ObstacleTracker tracker;
     private final PathGuard pathGuard;
+    private final DodgeController dodge;
     private SignRobotDetector detector;
     private String problem = "";
     private boolean enabled;
@@ -28,6 +29,7 @@ public class RobotAvoidance {
     public RobotAvoidance(HardwareMap hardwareMap, Configuration plannerConfiguration) {
         pathGuard = new PathGuard(plannerConfiguration);
         tracker = new ObstacleTracker(pathGuard.fieldStructureAreas());
+        dodge = new DodgeController(pathGuard.fieldStructureAreas());
         try {
             WebcamName camera = hardwareMap.get(WebcamName.class, RobotConfig.LOGITECH);
             detector = new SignRobotDetector(camera);
@@ -74,11 +76,40 @@ public class RobotAvoidance {
         return enabled && PathGuard.isBlocked(robotX, robotY, pathPoints, tracker.confirmed());
     }
 
+    /**
+     * For automatic drives: keep going, dodge, re-plan or carry on after a dodge. Always
+     * CONTINUE when avoidance is off.
+     *
+     * @param goalX where the drive is going, or NaN when holding still
+     */
+    public DodgeController.Action step(double robotX, double robotY, double goalX, double goalY,
+                                       List<double[]> pathPoints, double nowS) {
+        if (!enabled) {
+            return DodgeController.Action.CONTINUE;
+        }
+        return dodge.step(robotX, robotY, goalX, goalY, tracker.confirmed(), pathPoints, nowS);
+    }
+
+    /** Where to drive to get out of the way, after {@link #step} returned DODGE. */
+    public double[] escapePoint() {
+        return dodge.escapePoint();
+    }
+
+    public boolean isDodging() {
+        return enabled && dodge.isDodging();
+    }
+
+    /** Forget any dodge in progress, e.g. when the driver takes over. */
+    public void resetDodge() {
+        dodge.reset();
+    }
+
     /** Turns the assist on or off. It cannot be turned on without a webcam. */
     public void setEnabled(boolean on) {
         enabled = on && detector != null;
         if (!enabled) {
             pathGuard.setRobots(new ArrayList<double[]>());
+            dodge.reset();
         }
     }
 
