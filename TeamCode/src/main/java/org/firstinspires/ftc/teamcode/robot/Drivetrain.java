@@ -35,6 +35,8 @@ public class Drivetrain {
     public static Follower follower;
     private final PoseFactory p = PoseFactory.degrees(); // add this
     public boolean autoDriving = false;
+    /** Corner points of the last path Bass planned, field {x, y}, so a blocked path can be noticed. */
+    private List<double[]> lastPlannedPoints = new ArrayList<>();
     public Drivetrain(HardwareMap hardwareMap) {
         follower = Constants.create(hardwareMap);
     }
@@ -65,6 +67,10 @@ public class Drivetrain {
         planner.findPath(new Node2D(start.x(), start.y()), new Node2D(end.x(), end.y()), follower.pose().heading());
         List<Path> paths = new ArrayList<>();
         List<Node2D> pts = planner.getResultList();
+        lastPlannedPoints = new ArrayList<>();
+        for (Node2D n : pts) {
+            lastPlannedPoints.add(new double[] {n.x, n.y});
+        }
         for (int i = 0; i < pts.size() - 1; ++i) {
             Node2D a = pts.get(i);
             Node2D b = pts.get(i + 1);
@@ -81,7 +87,8 @@ public class Drivetrain {
         return path(paths.toArray(new Path[0]));
     }
     private Pose nodeToPose(Node2D node) {
-        return p.of(node.x, node.y, follower.pose().heading());
+        // p is a degrees factory and heading() is radians.
+        return p.of(node.x, node.y, Math.toDegrees(follower.pose().heading()));
     }
 
     public void drivetrainAllignToHive(Pose currentPose, RobotConfig.AllianceColor allianceColor) {
@@ -123,7 +130,7 @@ public class Drivetrain {
     }
 
     private double distTo(Pose currentPose, Pose targetPose) {
-        return Math.hypot(Math.abs(currentPose.x()) - targetPose.x(), Math.abs(currentPose.y() - targetPose.y()));
+        return Math.hypot(currentPose.x() - targetPose.x(), currentPose.y() - targetPose.y());
     }
 
     public void manualRelocalize() {
@@ -168,6 +175,10 @@ public class Drivetrain {
         } else {
             follower.stop();
         }
+    }
+
+    public List<double[]> getLastPlannedPoints() {
+        return lastPlannedPoints;
     }
 
     public static double[] getPedroDistanceToHive(Pose currentPose, RobotConfig.AllianceColor allianceColor){

@@ -5,6 +5,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 
 @Configurable
 public class Trigger {
+    private boolean firing = false;
     private DcMotorEx triggerMotor;
 
     public Trigger(DcMotorEx triggerMotor) {
@@ -25,17 +26,21 @@ public class Trigger {
         } else {
             triggerMotor.setVelocity(0);
         }
+        firing = inGoodRange;
         return inGoodRange;
     }
     public void reverse() {
         triggerMotor.setVelocity(-2800);
+        firing = false;
     }
 
+    // Remembered, not read back: the motor runs on velocity, so getPower() is not what was asked for.
     public boolean triggerIsFiring() {
-        return triggerMotor.getPower() > 0.1;
+        return firing;
     }
 
     public void stopFiring() {
         triggerMotor.setVelocity(0);
+        firing = false;
     }
 }

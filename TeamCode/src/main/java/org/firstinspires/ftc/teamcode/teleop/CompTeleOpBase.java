@@ -17,6 +17,9 @@ import org.firstinspires.ftc.teamcode.robot.ShooterConfig;
 import org.firstinspires.ftc.teamcode.robot.Storage;
 import org.firstinspires.ftc.teamcode.robot.Trigger;
 import org.firstinspires.ftc.teamcode.robot.Turret;
+import org.firstinspires.ftc.teamcode.robot.avoidance.AvoidanceAssist;
+import org.firstinspires.ftc.teamcode.robot.avoidance.AvoidanceConfig;
+import org.firstinspires.ftc.teamcode.robot.avoidance.RobotAvoidance;
 
 import bass.BassPlanner;
 import bass.config.Configuration;
@@ -63,6 +66,13 @@ public abstract class CompTeleOpBase extends OpMode {
     private ElapsedTime manualRelocTimer = new ElapsedTime();
     private final Pose startPose = poseFactory.of(132.75, 133, 0);
 
+    /** Which Bass drive the teleop started, so it can be re-planned when a robot blocks it. */
+    private enum PathAction { NONE, PARK, BEST_SHOOT }
+    private RobotAvoidance avoidance;
+    private PathAction pathAction = PathAction.NONE;
+    private final ElapsedTime replanTimer = new ElapsedTime();
+    private static final int BLOCKED_RUMBLE_MS = 150;
+
 
     protected CompTeleOpBase(RobotConfig.AllianceColor allianceColor) {
         this.allianceColor = allianceColor;
@@ -93,13 +103,24 @@ public abstract class CompTeleOpBase extends OpMode {
         }
         storage.setAmt(dataStorage.getStorageCount());
         planner = new BassPlanner(configuration);
+        avoidance = new RobotAvoidance(hardwareMap, configuration);
         telemetry.addLine("Initialized");
+        telemetry.addLine(avoidance.hasCamera() ? "Robot avoidance: ON (share/back on gamepad 1 toggles it)"
+                : "Robot avoidance: OFF, " + avoidance.problem());
         telemetry.update();
     }
 
     @Override
     public void start() {
         turret.restartTimer();
+        // Light bar on PlayStation controllers (does nothing on others): alliance colour.
+        if (allianceColor == RobotConfig.AllianceColor.RED) {
+            gamepad1.setLedColor(1, 0, 0, -1);
+            gamepad2.setLedColor(1, 0, 0, -1);
+        } else {
+            gamepad1.setLedColor(0, 0, 1, -1);
+            gamepad2.setLedColor(0, 0, 1, -1);
+        }
         loopTimer.reset();
         runtime.reset();
     }
@@ -110,6 +131,8 @@ public abstract class CompTeleOpBase extends OpMode {
         shooterConfig.calculateShootingConfig(drivetrain.follower.pose(), drivetrain.getRobotTranslationalVelocity(),
                 drivetrain.getRobotHeading(), drivetrain.getRobotAngularVelocity(), allianceColor);
         double targetVelocity = Math.hypot(ShooterConfig.pollenElementVelocity[0], ShooterConfig.pollenElementVelocity[1]);
+        Pose now = drivetrain.follower.pose();
+        avoidance.update(now.x(), now.y(), now.heading(), runtime.seconds());
         updateGamepadReads();
 
 
@@ -128,6 +151,9 @@ public abstract class CompTeleOpBase extends OpMode {
         telemetry.addData("Turret mode", manualTurret ? "MANUAL" : "AUTO");
         telemetry.addData("Flywheel target / actual", "%.1f / %.1f ticks/s",
                 targetVelocity, launcher.getCurrVelocity());
+        telemetry.addData("Avoidance", avoidance.isEnabled()
+                ? String.format("ON, %d robot(s) mapped, %d sign(s) in view", avoidance.robots().size(), avoidance.lastFrameSightings())
+                : (avoidance.hasCamera() ? "OFF (share/back to turn on)" : "OFF, " + avoidance.problem()));
         telemetry.addData("loop time", loopTimer.milliseconds());
         loopTimer.reset();
         telemetry.update();
@@ -153,6 +179,9 @@ public abstract class CompTeleOpBase extends OpMode {
         if (turret != null) {
             turret.stopTurret();
         }
+        if (avoidance != null) {
+            avoidance.close();
+        }
     }
 
     public static double applyDeadband(double value) {
@@ -162,11 +191,36 @@ public abstract class CompTeleOpBase extends OpMode {
         return Math.signum(val) * val * val;
     }
 
+    /** Plans a Bass path around the field and any robots seen, and starts following it. */
+    private void startPathAction(PathAction action) {
+        avoidance.prepareForPlanning();
+        pathAction = action;
+        replanTimer.reset();
+        if (action == PathAction.PARK) {
+            drivetrain.followPath(drivetrain.bassToPath(drivetrain.follower.pose(), parkPt, planner));
+        } else if (action == PathAction.BEST_SHOOT) {
+            drivetrain.drivetrainGoToBestShoot(drivetrain.follower.pose(), allianceColor, planner);
+        }
+    }
+
+    /** While a Bass path is followed, plan again (at most every REPLAN_MIN_INTERVAL_S) if a robot is now on it. */
+    private void replanIfBlocked(Pose here) {
+        if (pathAction == PathAction.NONE || replanTimer.seconds() < AvoidanceConfig.REPLAN_MIN_INTERVAL_S) {
+            return;
+        }
+        if (avoidance.isPathBlocked(here.x(), here.y(), drivetrain.getLastPlannedPoints())) {
+            telemetry.addLine("PATH BLOCKED BY A ROBOT: re-planning");
+            startPathAction(pathAction);
+        }
+    }
+
     private void updateGamepadReads() {
         //GAMEPAD1 CONTROLS
-        double axial = (-gamepad1.left_stick_y);
-        double lateral = (gamepad1.left_stick_x);
-        double yaw = (gamepad1.right_stick_x);
+        // Deadband: a resting stick that reads 0.02 must not cancel an auto-park or best-shoot path.
+        double axial = applyDeadband(-gamepad1.left_stick_y);
+        double lateral = applyDeadband(gamepad1.left_stick_x);
+        double yaw = applyDeadband(gamepad1.right_stick_x);
+        boolean avoidanceToggleWasPressed = gamepad1.backWasPressed(); // share on PS, back on Logitech
         boolean autoParkWasPressed = gamepad1.yWasPressed();
         boolean outtake = gamepad1.x;
         boolean intakeWanted = gamepad1.right_trigger > 0.1;
@@ -193,18 +247,30 @@ public abstract class CompTeleOpBase extends OpMode {
 
         Pose here = drivetrain.follower.pose();
         boolean alreadyParked = Math.hypot(here.x() - parkPt.x(), here.y() - parkPt.y()) < ALREADY_PARKED_INCHES;
+        if (avoidanceToggleWasPressed) {
+            avoidance.setEnabled(!avoidance.isEnabled());
+            lights.tempNewColor(Lights.LightColor.AZURE, 0.3);
+        }
         if (autoParkWasPressed && !alreadyParked) {
-            drivetrain.followPath(drivetrain.bassToPath(drivetrain.follower.pose(), parkPt, planner));
+            startPathAction(PathAction.PARK);
         } else if (goToBestShootPressed) {
-            drivetrain.drivetrainGoToBestShoot(drivetrain.follower.pose(), allianceColor, planner);
+            startPathAction(PathAction.BEST_SHOOT);
         } else if (allignToHivePressed) {
+            pathAction = PathAction.NONE;
             drivetrain.drivetrainAllignToHive(drivetrain.follower.pose(), allianceColor);
         }
         else {
-            if (!drivetrain.follower.following() || axial != 0.0 || lateral != 0.0 || yaw != 0.0) {
-                drivetrain.drive(axial, lateral, yaw);
-            } else if (!drivetrain.follower.following()) {
-                drivetrain.drive(axial, lateral, yaw);
+            boolean driverMoving = axial != 0.0 || lateral != 0.0 || yaw != 0.0;
+            if (!drivetrain.follower.following() || driverMoving) {
+                pathAction = PathAction.NONE; // the driver took over
+                // drive() takes lateral as right-positive; the assist works in forward/left.
+                AvoidanceAssist.Result assisted = avoidance.filterDrive(axial, -lateral, here.x(), here.y(), here.heading());
+                if (assisted.blockedShare >= AvoidanceConfig.RUMBLE_BLOCKED_SHARE && !gamepad1.isRumbling()) {
+                    gamepad1.rumble(BLOCKED_RUMBLE_MS);
+                }
+                drivetrain.drive(assisted.forward, -assisted.left, yaw);
+            } else {
+                replanIfBlocked(here);
             }
         }
         if (overrideFlywheelRPM) {
@@ -238,7 +304,9 @@ public abstract class CompTeleOpBase extends OpMode {
         }
 
         boolean feeding = false;
-        if (fireRequestedFullSafety) {
+        if (triggerReverse || outtake) {
+            // handled below: do not also send stop/fire this loop
+        } else if (fireRequestedFullSafety) {
             feeding = trigger.fire(launcher.goodShooterConfig(), turret.goodTurretConfig());
         } else if (fireWithLauncherSafety) {
             feeding = trigger.fire(launcher.goodShooterConfig(), true);
@@ -249,7 +317,7 @@ public abstract class CompTeleOpBase extends OpMode {
             trigger.stopFiring();
         }
         if (triggerReverse || outtake) {
-            trigger.reverse();
+            trigger.reverse(); // reverse wins over firing; one command per loop
         }
 
         if (trigger.triggerIsFiring()) {
