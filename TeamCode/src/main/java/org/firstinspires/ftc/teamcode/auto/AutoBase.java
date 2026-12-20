@@ -16,6 +16,7 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.teamcode.robot.HiveVision;
 import org.firstinspires.ftc.teamcode.robot.Gate;
@@ -53,6 +54,10 @@ public abstract class AutoBase extends OpMode {
     protected RobotConfig.AllianceColor ALLIANCE = RobotConfig.AllianceColor.RED;
     protected RobotConfig.AutoSide AUTO_SIDE = RobotConfig.AutoSide.INSIDE;
     private static final long SHOOT_CYCLE_MS = 1700;
+    /** A shot step keeps feeding at least this long once ready, even if the counter reads empty. */
+    private static final long MIN_FEED_MS = 800;
+    private static final int TIMELINE_LINES_SHOWN = 12;
+    private final AutoTimeline timeline = new AutoTimeline();
     private static final double RETRY_FLOWER_TIME = 4.2;
     private static final double RETRY_GARDEN_TIME = 4.2;
     private static final double END_CLEANUP_TIME = 1.5;
@@ -178,6 +183,7 @@ public abstract class AutoBase extends OpMode {
     private Command park(Pose target) {
         return lazy(() -> {
             parking = true;
+            note("park: start");
             return driveToTangent(target, 13).until(() -> autoTimer.seconds() >= AUTO_SECONDS - END_CLEANUP_TIME - 0.2);
         });
     }
@@ -259,6 +265,15 @@ public abstract class AutoBase extends OpMode {
         return instant(() -> drivetrain.follower.hold(pose));
     }
 
+    /** Notes a step in the auto timeline (driver hub and robot log). */
+    protected Command mark(String what) {
+        return run(() -> note(what));
+    }
+
+    private void note(String what) {
+        RobotLog.ii("AutoTimeline", timeline.mark(what, autoTimer.seconds(), storage.getAmt()));
+    }
+
     protected Command run(Runnable action) {
         return Command.build()
                 .setStart(action)
@@ -267,24 +282,36 @@ public abstract class AutoBase extends OpMode {
 
     protected Command shootCycle() {
         final ElapsedTime shootTimer = new ElapsedTime();
+        final ElapsedTime loopTimer = new ElapsedTime();
         final boolean[] fired = {false};
+        final double[] fedMs = {0};
         return Command.build()
                 .setStart(() -> {
                     shootTimer.reset();
+                    loopTimer.reset();
                     fired[0] = false;
+                    fedMs[0] = 0;
                     intakeWanted = false;
                     triggerWanted = false;
+                    note("shoot: start");
                 })
                 .setExecute(() -> {
                     boolean goodConfig = turret.goodTurretConfig() && launcher.goodShooterConfig();
+                    if (goodConfig) {
+                        fedMs[0] += loopTimer.milliseconds();
+                    }
+                    loopTimer.reset();
                     fired[0] = fired[0] || goodConfig;
                     intakeWanted = goodConfig;
                     triggerWanted = goodConfig;
                 })
-                .setDone(() -> shootTimer.milliseconds() >= SHOOT_CYCLE_MS || storage.getAmt() <= 0)
+                .setDone(() -> ShotTiming.isDone(shootTimer.milliseconds(), fedMs[0], storage.getAmt(),
+                        SHOOT_CYCLE_MS, MIN_FEED_MS))
                 .setEnd(endCondition -> {
                     intakeWanted = false;
                     triggerWanted = false;
+                    note(fired[0] ? String.format(Locale.US, "shoot: done, fed %.1f s", fedMs[0] / 1000)
+                            : "shoot: NEVER READY (turret/flywheel)");
                     if (fired[0]) { // never ready means nothing was fed out: the balls are still inside
                         storage.setAmt(0);
                     }
@@ -315,7 +342,8 @@ public abstract class AutoBase extends OpMode {
                         result = newSample;
                     }
                 })
-                .setDone(() -> checkTimes.get().equals(Integer.valueOf(3)) || waitingTimer.seconds() > RobotConfig.VISION_CHECK_TIMEOUT);
+                .setDone(() -> checkTimes.get().equals(Integer.valueOf(3)) || waitingTimer.seconds() > RobotConfig.VISION_CHECK_TIMEOUT)
+                .setEnd(reason -> note(String.format(Locale.US, "hive check: %s in %.1f s", result, waitingTimer.seconds())));
     }
 
     protected Command toShootInsideOrWait() {
@@ -435,6 +463,7 @@ public abstract class AutoBase extends OpMode {
 
                 lazy(() -> {
                     if (parking) return Command.NOOP;
+                    note("routine CUT at time limit");
                     intakeWanted = false;
                     triggerWanted = false;
                     intake.retractRamp();
@@ -487,6 +516,10 @@ public abstract class AutoBase extends OpMode {
             telemetry.addData("Last dodge", dodgeMessage);
         }
         telemetry.addData("Crashes", avoidance.crashCount() + ", last: " + avoidance.lastCrash());
+        telemetry.addLine("--- auto timeline ---");
+        for (String line : timeline.last(TIMELINE_LINES_SHOWN)) {
+            telemetry.addLine(line);
+        }
         telemetry.update();
     }
 
@@ -562,6 +595,7 @@ public abstract class AutoBase extends OpMode {
         ElapsedTime timerout = new ElapsedTime();
         return sequential(
                 run(timerout::reset),
+                mark("garden: collecting"),
                 run(() -> intakeWanted = true),
                 parallel(
                     run(timerout::reset),
@@ -581,7 +615,8 @@ public abstract class AutoBase extends OpMode {
                     toPreGarden(),
                     run(() -> intake.retractRamp())
                 ),
-                run(() -> intakeWanted = false)
+                run(() -> intakeWanted = false),
+                mark("garden: done")
         );
     }
 
@@ -589,6 +624,7 @@ public abstract class AutoBase extends OpMode {
         ElapsedTime timerout = new ElapsedTime();
         return sequential(
                 run(timerout::reset),
+                mark("park flower: collecting"),
                 run(() -> intakeWanted = true),
                 parallel(
                     run(timerout::reset),
@@ -607,7 +643,8 @@ public abstract class AutoBase extends OpMode {
                     toPreParkFlowerLinear(),
                     run(() -> intake.retractRamp())
                 ),
-                run(() -> intakeWanted = false)
+                run(() -> intakeWanted = false),
+                mark("park flower: done")
         );
     }
 
@@ -635,6 +672,7 @@ public abstract class AutoBase extends OpMode {
         ElapsedTime timerout = new ElapsedTime();
         return sequential(
                 run(timerout::reset),
+                mark("garden flower: collecting"),
                 run(() -> intakeWanted = true),
                 parallel(
                     run(timerout::reset),
@@ -653,7 +691,8 @@ public abstract class AutoBase extends OpMode {
                     toPreGardenFlower(),
                     run(() -> intake.retractRamp())
                 ),
-                run(() -> intakeWanted = false)
+                run(() -> intakeWanted = false),
+                mark("garden flower: done")
         );
     }
 }
