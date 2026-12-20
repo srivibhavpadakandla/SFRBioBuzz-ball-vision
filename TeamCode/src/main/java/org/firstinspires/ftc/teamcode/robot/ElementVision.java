@@ -30,7 +30,7 @@ import java.util.Map;
 
 //HEY experimental class
 /**
- * Finds the nearest ball with the Logitech webcam and gives its angle and rough distance.
+ * Finds the nearest POLLEN with the Logitech webcam and gives its angle and rough distance.
  * A small trained model (assets/ball_model) finds the balls. It runs on the Control Hub.
  */
 public class ElementVision implements VisionProcessor {
@@ -44,6 +44,9 @@ public class ElementVision implements VisionProcessor {
     private static final int MODEL_SIZE = 320; // the model takes a 320 x 320 picture
     private static final String[] COLOR_NAMES = {"Yellow", "Red", "Blue"}; // the model's Pollen, RedNectar, BlueNectar
     private static final double[] DIAMETER_INCHES = {2.8, 3.6, 3.6};        // POLLEN is smaller than NECTAR
+    /** Our intake cannot take NECTAR: only POLLEN is offered as the ball to go after. NECTAR is still boxed. */
+    static final boolean POLLEN_ONLY = true;
+    private static final int POLLEN = 0;
 
     private final Interpreter model;
     private final ByteBuffer modelInput = ByteBuffer.allocateDirect(MODEL_SIZE * MODEL_SIZE * 3).order(ByteOrder.nativeOrder());
@@ -222,6 +225,9 @@ public class ElementVision implements VisionProcessor {
                 continue;
             }
             seenBoxes.add(box.clone());
+            if (POLLEN_ONLY && color != POLLEN) {
+                continue;
+            }
             if (nearest == null || distance < nearest[1]) {
                 nearest = new double[] {angleDegrees(middleX, centerX, focalLengthPixels), distance, color, System.nanoTime()};
                 Collections.swap(seenBoxes, 0, seenBoxes.size() - 1);
