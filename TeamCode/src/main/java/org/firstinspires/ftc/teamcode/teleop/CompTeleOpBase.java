@@ -17,7 +17,6 @@ import org.firstinspires.ftc.teamcode.robot.ShooterConfig;
 import org.firstinspires.ftc.teamcode.robot.Storage;
 import org.firstinspires.ftc.teamcode.robot.Trigger;
 import org.firstinspires.ftc.teamcode.robot.Turret;
-import org.firstinspires.ftc.teamcode.robot.avoidance.AvoidanceAssist;
 import org.firstinspires.ftc.teamcode.robot.avoidance.DodgeController;
 import org.firstinspires.ftc.teamcode.robot.avoidance.RobotAvoidance;
 
@@ -105,8 +104,8 @@ public abstract class CompTeleOpBase extends OpMode {
         planner = new BassPlanner(configuration);
         avoidance = new RobotAvoidance(hardwareMap, configuration);
         telemetry.addLine("Initialized");
-        telemetry.addLine(avoidance.hasCamera() ? "Robot avoidance: ON (back on gamepad 1 toggles it)"
-                : "Robot avoidance: OFF, " + avoidance.problem());
+        telemetry.addLine(avoidance.hasCamera() ? "Robot avoidance camera: " + (avoidance.isEnabled() ? "ON" : "OFF in config")
+                : "Robot avoidance camera: OFF, " + avoidance.problem());
         telemetry.update();
     }
 
@@ -145,7 +144,7 @@ public abstract class CompTeleOpBase extends OpMode {
                 targetVelocity, launcher.getCurrVelocity());
         telemetry.addData("Avoidance", avoidance.isEnabled()
                 ? String.format("ON, %d robot(s) mapped, %d sign(s) in view", avoidance.robots().size(), avoidance.lastFrameSightings())
-                : (avoidance.hasCamera() ? "OFF (back to turn on)" : "OFF, " + avoidance.problem()));
+                : (avoidance.hasCamera() ? "OFF in config" : "OFF, " + avoidance.problem()));
         telemetry.addData("Crashes", avoidance.crashCount() + ", last: " + avoidance.lastCrash());
         telemetry.addData("loop time", loopTimer.milliseconds());
         loopTimer.reset();
@@ -246,7 +245,6 @@ public abstract class CompTeleOpBase extends OpMode {
         double axial = applyDeadband(-gamepad1.left_stick_y);
         double lateral = applyDeadband(gamepad1.left_stick_x);
         double yaw = applyDeadband(gamepad1.right_stick_x);
-        boolean avoidanceToggleWasPressed = gamepad1.backWasPressed();
         boolean autoParkWasPressed = gamepad1.yWasPressed();
         boolean outtake = gamepad1.x;
         boolean intakeWanted = gamepad1.right_trigger > 0.1;
@@ -273,10 +271,6 @@ public abstract class CompTeleOpBase extends OpMode {
 
         Pose here = drivetrain.follower.pose();
         boolean alreadyParked = Math.hypot(here.x() - parkPt.x(), here.y() - parkPt.y()) < ALREADY_PARKED_INCHES;
-        if (avoidanceToggleWasPressed) {
-            avoidance.setEnabled(!avoidance.isEnabled());
-            lights.tempNewColor(Lights.LightColor.AZURE, 0.3);
-        }
         boolean driverMoving = axial != 0.0 || lateral != 0.0 || yaw != 0.0;
         boolean firingHeld = fireRequestedFullSafety || fireWithLauncherSafety || fireNoSafety;
         if (autoParkWasPressed && !alreadyParked) {
@@ -292,9 +286,7 @@ public abstract class CompTeleOpBase extends OpMode {
         } else if (driverMoving) {
             pathAction = PathAction.NONE; // the driver took over
             avoidance.resetDodge();
-            // drive() takes lateral as right-positive; the assist works in forward/left.
-            AvoidanceAssist.Result assisted = avoidance.filterDrive(axial, -lateral, here.x(), here.y(), here.heading());
-            drivetrain.drive(assisted.forward, -assisted.left, yaw);
+            drivetrain.drive(axial, lateral, yaw);
         } else if (pathAction != PathAction.NONE) {
             superviseAutomaticMove(here);
         } else if (!drivetrain.follower.following()) {

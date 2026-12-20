@@ -11,11 +11,11 @@ import java.util.List;
 import bass.config.Configuration;
 
 /**
- * Everything the teleop needs to avoid other robots, behind one class: the sign camera, the map
- * of robots seen, the stick assist and the planner's obstacles.
+ * Everything auto and teleop need to avoid other robots, behind one class: the sign camera, the
+ * map of robots seen, crash detection, dodging and the planner's obstacles.
  *
  * <p>Never throws. With no webcam it stays off, {@link #problem()} says why, and the teleop
- * drives exactly as before.
+ * drives exactly as before (crash detection still works).
  */
 public class RobotAvoidance {
     private final ObstacleTracker tracker;
@@ -39,7 +39,7 @@ public class RobotAvoidance {
         try {
             WebcamName camera = hardwareMap.get(WebcamName.class, RobotConfig.LOGITECH);
             detector = new SignRobotDetector(camera);
-            enabled = true;
+            enabled = AvoidanceConfig.CAMERA_AVOIDANCE_ON;
         } catch (RuntimeException e) {
             problem = "no webcam named '" + RobotConfig.LOGITECH + "' (" + e.getClass().getSimpleName() + ")";
             enabled = false;
@@ -65,13 +65,6 @@ public class RobotAvoidance {
             problem = "camera error: " + e.getMessage();
         }
         tracker.update(points, nowS);
-    }
-
-    /** The driver's push after the assist. When off, the push is returned unchanged. */
-    public AvoidanceAssist.Result filterDrive(double forward, double left,
-                                              double robotX, double robotY, double headingRad) {
-        List<double[]> robots = enabled ? tracker.confirmed() : new ArrayList<double[]>();
-        return AvoidanceAssist.filter(forward, left, robotX, robotY, headingRad, robots);
     }
 
     /** Call just before asking Bass for a path, so it plans around the robots seen. */

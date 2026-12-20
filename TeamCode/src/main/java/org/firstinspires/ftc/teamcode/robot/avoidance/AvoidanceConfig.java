@@ -34,16 +34,12 @@ public class AvoidanceConfig {
     /** Another robot, centre to bumper. 18 in square robots are 9 to 12.7 in. TUNE */
     public static double OTHER_RADIUS_IN = 10.0;
 
-    // ---- Teleop assist ----
-    /** Gap between the two robots where the assist starts slowing motion toward the other robot. TUNE */
-    public static double SLOW_START_GAP_IN = 16.0;
-    /** Gap at which motion toward the other robot is fully stopped. TUNE */
-    public static double STOP_GAP_IN = 2.0;
+    // ---- Camera ----
     /**
-     * How much of the blocked push is turned into sliding sideways around the other robot,
-     * in the direction the driver is already leaning. 0 = only slow down.
+     * Use the webcam to see other robots (dodging and planning around them). Set before init.
+     * Crash detection does not need it and has its own switch below.
      */
-    public static double SLIDE_GAIN = 0.6;
+    public static boolean CAMERA_AVOIDANCE_ON = true;
 
     // ---- Dodging: get out of a robot's way, then carry on ----
     /** Dodge when the gap to another robot is below this, whatever it is doing. TUNE */
