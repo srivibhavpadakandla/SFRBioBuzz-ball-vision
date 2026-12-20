@@ -48,4 +48,12 @@ public class TurretHiveLockTestMathTest {
         // -100 deg is the same direction as +260 deg, which is inside the travel
         assertEquals(260 * tpd, TurretHiveLockTest.reachable(-100 * tpd, low, high), 1e-6);
     }
+
+    @Test
+    public void searchSweepTurnsBackAtEachEnd() {
+        assertEquals(1, TurretHiveLockTest.sweepDirection(50, 0, 100, 1));
+        assertEquals(-1, TurretHiveLockTest.sweepDirection(100, 0, 100, 1));
+        assertEquals(-1, TurretHiveLockTest.sweepDirection(50, 0, 100, -1));
+        assertEquals(1, TurretHiveLockTest.sweepDirection(0, 0, 100, -1));
+    }
 }
