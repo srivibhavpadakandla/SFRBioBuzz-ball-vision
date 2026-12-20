@@ -80,10 +80,6 @@ public class RobotConfig {
     public static final double FLOWER_RAMP_RIGHT_RETRACTED_POS = 0.9;
     public static final double FLOWER_LOWER_TIME = 0.7;
 
-    // Storage
-    public static final double INTAKE_PAIR_TIME_BETWEEN_PASSTHROUGHS = 0.05; //TUNE THIS
-    public static final double EXIT_PAIR_TIME_BETWEEN_PASSTHROUGHS = 0.002; //AND THIS
-
     // Trigger and gate
     public static final double GATE_OPEN_TIME = 0.6;
     public static final double TRIGGER_FEED_POWER = 1.0;

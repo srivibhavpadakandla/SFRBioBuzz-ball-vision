@@ -33,6 +33,7 @@ import org.firstinspires.ftc.teamcode.robot.Turret;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -146,6 +147,8 @@ public abstract class AutoBase extends OpMode {
     protected boolean triggerWanted = false;
     protected RobotConfig.TipState result;
     private final DataStorage dataStorage = new DataStorage();
+    private static final double ALREADY_THERE_INCHES = 2;
+    private String noPathMessage = null; // the last drive Bass found no route for
 
     protected Command toGardenSideShootInside() { return driveToLinear(shootGardenSideInside, 6.5); }
     protected Command toGardenSideShootOutside() { return driveToLinear(shootGardenSideOutside, 7); }
@@ -177,23 +180,32 @@ public abstract class AutoBase extends OpMode {
     protected Command driveToLinear(Pose target, double timeLimit) {
         return lazy(() -> {
             Pose pose = drivetrain.follower.pose();
-            Path maybePath = drivetrain.bassToPath(pose, target, bassPlanner);
-            if (maybePath == null) {
-                return instant(() -> drivetrain.follower.hold(pose));
+            Path path = drivetrain.bassToPath(pose, target, bassPlanner); // planned once: it is slow
+            if (path == null) {
+                return holdWithNoPath(pose, target);
             }
-            return drivetrain.followPath(drivetrain.bassToPath(pose, target, bassPlanner).linear(pose, target), timeLimit);
+            return drivetrain.followPath(path.linear(pose, target), timeLimit);
         });
     }
 
     protected Command driveToTangent(Pose target, double timeLimit) {
         return lazy(() -> {
             Pose pose = drivetrain.follower.pose();
-            Path maybePath = drivetrain.bassToPath(pose, target, bassPlanner);
-            if (maybePath == null) {
-                return instant(() -> drivetrain.follower.hold(pose));
+            Path path = drivetrain.bassToPath(pose, target, bassPlanner); // planned once: it is slow
+            if (path == null) {
+                return holdWithNoPath(pose, target);
             }
-            return drivetrain.followPath(drivetrain.bassToPath(pose, target, bassPlanner).tangent(), timeLimit);
+            return drivetrain.followPath(path.tangent(), timeLimit);
         });
+    }
+
+    /** Bass gave no route. The robot waits where it is, and the Driver Station says so. */
+    private Command holdWithNoPath(Pose pose, Pose target) {
+        if (Math.hypot(target.x() - pose.x(), target.y() - pose.y()) > ALREADY_THERE_INCHES) {
+            noPathMessage = String.format(Locale.US, "to (%.0f, %.0f) at %.1f s", target.x(), target.y(),
+                    autoTimer.seconds());
+        }
+        return instant(() -> drivetrain.follower.hold(pose));
     }
 
     protected Command run(Runnable action) {
@@ -204,14 +216,17 @@ public abstract class AutoBase extends OpMode {
 
     protected Command shootCycle() {
         final ElapsedTime shootTimer = new ElapsedTime();
+        final boolean[] fired = {false};
         return Command.build()
                 .setStart(() -> {
                     shootTimer.reset();
+                    fired[0] = false;
                     intakeWanted = false;
                     triggerWanted = false;
                 })
                 .setExecute(() -> {
                     boolean goodConfig = turret.goodTurretConfig() && launcher.goodShooterConfig();
+                    fired[0] = fired[0] || goodConfig;
                     intakeWanted = goodConfig;
                     triggerWanted = goodConfig;
                 })
@@ -219,7 +234,9 @@ public abstract class AutoBase extends OpMode {
                 .setEnd(endCondition -> {
                     intakeWanted = false;
                     triggerWanted = false;
-                    storage.setAmt(0);
+                    if (fired[0]) { // never ready means nothing was fed out: the balls are still inside
+                        storage.setAmt(0);
+                    }
                 });
     }
 
@@ -274,14 +291,17 @@ public abstract class AutoBase extends OpMode {
 
     protected Command shootCycleForce() {
         final ElapsedTime shootTimer = new ElapsedTime();
+        final boolean[] fired = {false};
         return Command.build()
                 .setStart(() -> {
                     shootTimer.reset();
+                    fired[0] = false;
                     intakeWanted = false;
                     triggerWanted = false;
                 })
                 .setExecute(() -> {
                     boolean goodConfig = launcher.goodShooterConfig();
+                    fired[0] = fired[0] || goodConfig;
                     intakeWanted = goodConfig;
                     triggerWanted = goodConfig;
                 })
@@ -289,7 +309,9 @@ public abstract class AutoBase extends OpMode {
                 .setEnd(endCondition -> {
                     intakeWanted = false;
                     triggerWanted = false;
-                    storage.resetAmt();
+                    if (fired[0]) { // never ready means nothing was fed out: the balls are still inside
+                        storage.resetAmt();
+                    }
                 });
     }
 
@@ -333,6 +355,7 @@ public abstract class AutoBase extends OpMode {
 
         robot = new RobotHardware();
         robot.init(hardwareMap);
+        robot.initLimelight(hardwareMap);
 
         drivetrain = new Drivetrain(hardwareMap);
         drivetrain.follower.setPose(start);
@@ -397,19 +420,38 @@ public abstract class AutoBase extends OpMode {
         telemetry.addData("y", pose.y());
         telemetry.addData("heading", drivetrain.getRobotHeading());
         telemetry.addData("follower busy", drivetrain.follower.isBusy());
+        if (turret.isZeroAGuess()) {
+            telemetry.addLine("TURRET ZERO NOT FOUND: aim may be off");
+        }
+        if (noPathMessage != null) {
+            telemetry.addData("NO PATH", noPathMessage);
+        }
         telemetry.update();
     }
 
     @Override
     public void stop() {
-        dataStorage.updatePoseStoragePose(drivetrain.follower.pose());
-        drivetrain.stop();
-        dataStorage.updateStorageCount(storage.getAmt());
-        intake.setIntakePower(0.0);
-        trigger.stopFiring();
-        intake.retractRamp();
-        launcher.stopShooter();
-        robot.limelight.stop();
+        // init() may have failed part-way. Stop only what was built, so its error is the one shown.
+        if (drivetrain != null) {
+            dataStorage.updatePoseStoragePose(drivetrain.follower.pose());
+            drivetrain.stop();
+        }
+        if (storage != null) {
+            dataStorage.updateStorageCount(storage.getAmt());
+        }
+        if (trigger != null) {
+            trigger.stopFiring();
+        }
+        if (intake != null) {
+            intake.setIntakePower(0.0);
+            intake.retractRamp();
+        }
+        if (launcher != null) {
+            launcher.stopShooter();
+        }
+        if (robot != null && robot.limelight != null) {
+            robot.limelight.stop();
+        }
     }
 
     public Command getParkFlower() {

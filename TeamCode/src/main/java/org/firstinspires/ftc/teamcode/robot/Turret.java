@@ -34,6 +34,8 @@ public class Turret {
     public double continuousTargetHeading = Double.NaN;
     public double targetTurretHeading = Double.NaN;
     private boolean hallEffectWasPressed = false;
+    // false: the start-up search never saw the switch, so zero is only where the turret happened to start
+    private boolean zeroFound = false;
     private final ElapsedTime timer = new ElapsedTime();
 
     public void restartTimer() {
@@ -69,6 +71,7 @@ public class Turret {
         rawPos = getEncoderTicks();
         currPos = rawPos - zeroOffset;
         timer.reset();
+        takeZeroFromSwitchIfNeverFound();
 
         switch (turretState) {
             case LOCALIZING:
@@ -205,6 +208,7 @@ public class Turret {
             zeroOffset = rawPos + RobotConfig.HALL_TO_ZERO_OFFSET_TICKS;
             currPos = rawPos - zeroOffset;
             lastPos = currPos;
+            zeroFound = true;
             turretState = TurretState.AIMING;
         }
     }
@@ -228,7 +232,11 @@ public class Turret {
         }
         activeTargetTicks = transformedTargetPosition;
 
-        double tickError = transformedTargetPosition - currPos;
+        power = aimPower(transformedTargetPosition - currPos, deltaTime);
+        setSafePower(power);
+    }
+
+    private double aimPower(double tickError, double deltaTime) {
         double Pterm = kP * tickError;
         double Dterm = 0;
         double Fterm = -kF * ShooterConfig.currentRobotAngularVel;
@@ -236,10 +244,28 @@ public class Turret {
         if (deltaTime > 0) {
             Dterm = -kD * (currPos - lastPos) / deltaTime;
         }
+        return Range.clip(Pterm + Dterm + Fterm + Sterm, -RobotConfig.MAX_TURRET_POWER, RobotConfig.MAX_TURRET_POWER);
+    }
 
-        power = Range.clip(Pterm + Dterm + Fterm + Sterm, -RobotConfig.MAX_TURRET_POWER, RobotConfig.MAX_TURRET_POWER);
+    /**
+     * The switch is only pressed at zero. If the start-up search gave up without seeing it, take the zero
+     * the first time the turret passes over it. Two readings in a row, so one bad reading cannot set it.
+     * Once a zero has been found it is never moved here.
+     */
+    private void takeZeroFromSwitchIfNeverFound() {
+        boolean aiming = turretState == TurretState.AIMING || turretState == TurretState.UNWINDING;
+        if (zeroFound || !aiming || !hallEffectWasPressed || !hallEffectSensor.isPressed()) {
+            return;
+        }
+        zeroOffset = rawPos + RobotConfig.HALL_TO_ZERO_OFFSET_TICKS;
+        currPos = rawPos - zeroOffset;
+        lastPos = currPos;
+        zeroFound = true;
+    }
 
-        setSafePower(power);
+    /** True when the search finished without seeing the switch: the aim may be off until it is re-zeroed. */
+    public boolean isZeroAGuess() {
+        return !zeroFound && turretState != TurretState.LOCALIZING;
     }
 
     public void holdPos(double targetTick, boolean movingTarget) {
@@ -282,9 +308,23 @@ public class Turret {
                 candidateHeading / 360.0 * RobotConfig.TURRET_TICKS_PER_REV);
 
         if (!isValid(unwindTarget)) {
+            double minSafe = RobotConfig.MIN_TURRET_TICKS + RobotConfig.TURRET_LIMIT_TICK_TOLERANCE;
+            double maxSafe = RobotConfig.MAX_TURRET_TICKS - RobotConfig.TURRET_LIMIT_TICK_TOLERANCE;
+            // The turret's travel is a little under a full turn, so a small band of headings is out of reach.
+            double unreachableTicks = RobotConfig.TURRET_TICKS_PER_REV - (maxSafe - minSafe);
+            double wanted = startingUnwind
+                    ? continuousTargetHeading / 360.0 * RobotConfig.TURRET_TICKS_PER_REV : unwindTarget;
+            double endOfTravel = Range.clip(wanted, minSafe, maxSafe);
+            turretState = TurretState.AIMING;
+            if (Math.abs(wanted - endOfTravel) <= unreachableTicks) {
+                // The target is in that band: wait at the end of travel beside it instead of stopping dead.
+                activeTargetTicks = endOfTravel;
+                power = aimPower(endOfTravel - currPos, deltaTime);
+                setSafePower(power);
+                return;
+            }
             power = 0.0;
             activeTargetTicks = Double.NaN;
-            turretState = TurretState.AIMING;
             setSafePower(0.0);
             return;
         }
@@ -418,6 +458,7 @@ public class Turret {
         currPos = 0;
         lastPos = 0;
         continuousTargetHeading = 0;
+        zeroFound = true; // the driver says this is zero
         if (turretState == TurretState.LOCALIZING) {
             turretState = TurretState.AIMING;
         }

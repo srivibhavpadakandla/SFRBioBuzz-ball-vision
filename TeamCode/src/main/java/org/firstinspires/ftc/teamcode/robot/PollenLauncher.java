@@ -171,6 +171,8 @@ public class PollenLauncher {
 
 
     public boolean goodShooterConfig() {
-        return Math.abs(targetVel - currVel) < RobotConfig.FLYWHEEL_VELOCITY_TOLERANCE;
+        // a stopped flywheel is at its target of 0, but it is not ready to shoot
+        return flywheelState != FlywheelState.IDLE
+                && Math.abs(targetVel - currVel) < RobotConfig.FLYWHEEL_VELOCITY_TOLERANCE;
     }
 }

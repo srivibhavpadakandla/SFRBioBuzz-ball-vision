@@ -29,6 +29,7 @@ import com.qualcomm.hardware.lynx.LynxModule;
 public abstract class CompTeleOpBase extends OpMode {
     private final RobotConfig.AllianceColor allianceColor;
     public static final double TURRET_DEADZONE_IN = 16;
+    private static final double ALREADY_PARKED_INCHES = 1;
 
     private final RobotHardware robot = new RobotHardware();
     private final ElapsedTime runtime = new ElapsedTime();
@@ -114,7 +115,14 @@ public abstract class CompTeleOpBase extends OpMode {
 
 
         storage.readBeamBreaks();
+        // Saved every loop, so a teleop that is stopped and started again carries on from here
+        // and not from where auto ended.
+        dataStorage.updatePoseStoragePose(drivetrain.follower.pose());
+        dataStorage.updateStorageCount(storage.getAmt());
 
+        if (turret.isZeroAGuess()) {
+            telemetry.addLine("TURRET ZERO NOT FOUND: aim may be off, re-zero it by hand");
+        }
         telemetry.addData("Run time", runtime.toString());
         //telemetry.addData("Turret pos", robot.turretServo.getPosition());
         telemetry.addData("Turret mode", manualTurret ? "MANUAL" : "AUTO");
@@ -127,13 +135,24 @@ public abstract class CompTeleOpBase extends OpMode {
 
     @Override
     public void stop() {
-        drivetrain.stop();
-        drivetrain.follower.stop();
-        intake.setIntakePower(0.0);
-        trigger.stopFiring();
-        intake.retractRamp();
-        launcher.stopShooter();
-        turret.stopTurret();
+        // init() may have failed part-way. Stop only what was built, so its error is the one shown.
+        if (drivetrain != null) {
+            drivetrain.stop();
+            drivetrain.follower.stop();
+        }
+        if (trigger != null) {
+            trigger.stopFiring();
+        }
+        if (intake != null) {
+            intake.setIntakePower(0.0);
+            intake.retractRamp();
+        }
+        if (launcher != null) {
+            launcher.stopShooter();
+        }
+        if (turret != null) {
+            turret.stopTurret();
+        }
     }
 
     public static double applyDeadband(double value) {
@@ -172,7 +191,9 @@ public abstract class CompTeleOpBase extends OpMode {
             axial = 0.2;
         }
 
-        if (autoParkWasPressed && drivetrain.follower.pose() != parkPt) {
+        Pose here = drivetrain.follower.pose();
+        boolean alreadyParked = Math.hypot(here.x() - parkPt.x(), here.y() - parkPt.y()) < ALREADY_PARKED_INCHES;
+        if (autoParkWasPressed && !alreadyParked) {
             drivetrain.followPath(drivetrain.bassToPath(drivetrain.follower.pose(), parkPt, planner));
         } else if (goToBestShootPressed) {
             drivetrain.drivetrainGoToBestShoot(drivetrain.follower.pose(), allianceColor, planner);
