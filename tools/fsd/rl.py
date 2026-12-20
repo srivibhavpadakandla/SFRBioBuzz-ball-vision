@@ -100,7 +100,7 @@ def run_matches(policy, n, matches_each, seed, opponent_skill=1.0):
     obs = field.observe()
     steps = int(round(sim.MATCH_S / sim.DT))
     totals = {"tips": 0.0, "scored": 0.0, "contacts": 0.0, "opp_tips": 0.0, "flower": 0.0,
-              "parked": 0.0, "points": 0.0}
+              "parked": 0.0, "points": 0.0, "opp_points": 0.0, "fouls": 0.0, "win": 0.0}
     for _ in range(matches_each * steps):
         obs, _, _, info = field.step(policy(field, obs))
         for key in totals:
@@ -154,7 +154,8 @@ def network_policy(actor, device):
 def report(name, r):
     print(f"  {name:16s} red tips/match {r['tips']:.2f} | our balls in {r['scored']:.1f}"
           f" | from flowers {r['flower']:.1f} | parked {r['parked']:.0%} | our bumps {r['contacts']:.1f}"
-          f" | blue tips {r['opp_tips']:.2f} | red points {r['points']:.1f}")
+          f" | blue tips {r['opp_tips']:.2f} | score {r['points']:.1f}-{r['opp_points']:.1f}"
+          f" | fouls {r['fouls']:.1f} | wins {r['win']:.0%}")
 
 
 def evaluate(actor, device, n=512, seed=123):
@@ -227,8 +228,8 @@ def train(args):
         if update % args.eval_every == 0 or update == args.updates:
             r = run_matches(network_policy(agent.actor, device), 256, 1, 999)
             report("check", r)
-            if r["points"] - 0.5 * r["contacts"] > best:
-                best = r["points"] - 0.5 * r["contacts"]
+            if r["points"] - r["opp_points"] - 0.2 * r["contacts"] > best:
+                best = r["points"] - r["opp_points"] - 0.2 * r["contacts"]
                 save(agent.actor, args.out)
                 print(f"  saved {args.out}")
     if getattr(args, "final_eval", True):

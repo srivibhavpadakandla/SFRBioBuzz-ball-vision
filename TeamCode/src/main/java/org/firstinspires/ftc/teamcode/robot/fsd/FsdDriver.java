@@ -65,9 +65,10 @@ public class FsdDriver {
     public WorldState observe(double timeLeftS, int ballsHeld, RobotConfig.TipState hive, boolean rampDown) {
         Pose p = drivetrain.follower.pose();
         double[] v = drivetrain.getRobotTranslationalVelocity();
-        return new WorldState(alliance == RobotConfig.AllianceColor.BLUE, timeLeftS, p.x(), p.y(), p.heading(),
+        boolean blue = alliance == RobotConfig.AllianceColor.BLUE;
+        return new WorldState(blue, timeLeftS, p.x(), p.y(), p.heading(),
                 v[0], v[1], drivetrain.getRobotAngularVelocity(), ballsHeld, hiveUpOf(hive),
-                avoidance.balls(), avoidance.robots(), rampDown);
+                avoidance.ballsFor(blue), avoidance.robots(), rampDown);
     }
 
     public boolean hasNetwork() {

@@ -109,13 +109,14 @@ public class SignRobotDetector {
         if (!isStreaming()) {
             return out;
         }
-        addBalls(yellowBalls.getBlobs(), false, out);
-        addBalls(redSigns.getBlobs(), true, out);
-        addBalls(blueSigns.getBlobs(), true, out);
+        addBalls(yellowBalls.getBlobs(), false, false, out);
+        addBalls(redSigns.getBlobs(), true, false, out);
+        addBalls(blueSigns.getBlobs(), true, true, out);
         return out;
     }
 
-    private static void addBalls(List<ColorBlobLocatorProcessor.Blob> blobs, boolean nectar, List<BallSighting> out) {
+    private static void addBalls(List<ColorBlobLocatorProcessor.Blob> blobs, boolean nectar, boolean blue,
+                                 List<BallSighting> out) {
         double focalPx = (AvoidanceConfig.IMAGE_WIDTH_PX / 2.0)
                 / Math.tan(Math.toRadians(AvoidanceConfig.CAMERA_HFOV_DEG / 2.0));
         double diameter = nectar ? AvoidanceConfig.NECTAR_DIAMETER_IN : AvoidanceConfig.POLLEN_DIAMETER_IN;
@@ -127,7 +128,7 @@ public class SignRobotDetector {
             double widthPx = Math.max(box.size.width, box.size.height);
             RobotSighting where = fromPixels(box.center.x, widthPx, focalPx, diameter);
             if (where.rangeIn <= AvoidanceConfig.MAX_RANGE_IN) {
-                out.add(new BallSighting(where, nectar));
+                out.add(new BallSighting(where, nectar, blue));
             }
         }
     }

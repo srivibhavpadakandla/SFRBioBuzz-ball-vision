@@ -68,7 +68,7 @@ public class RobotAvoidance {
                 // Our own frame is the field frame with us at the origin facing +x.
                 double[] p = b.where.toField(0, 0, 0,
                         AvoidanceConfig.CAMERA_FORWARD_IN, AvoidanceConfig.CAMERA_LEFT_IN, yaw);
-                balls.add(new double[] {p[0], p[1], b.nectar ? 1 : 0});
+                balls.add(new double[] {p[0], p[1], b.nectar ? 1 : 0, b.nectar && b.blue ? 1 : 0});
             }
             lastBalls = balls;
         } catch (RuntimeException e) {
@@ -177,9 +177,24 @@ public class RobotAvoidance {
         return detector != null;
     }
 
-    /** Balls the webcam saw in its latest frame, relative to us: {forward, left, isNectar}. */
+    /** Balls the webcam saw in its latest frame, relative to us: {forward, left, isNectar, isBlue}. */
     public List<double[]> balls() {
         return lastBalls;
+    }
+
+    /**
+     * The balls an alliance may pick up: POLLEN and its own NECTAR. The other alliance's NECTAR is
+     * left out, since a robot may not control it (game manual G408).
+     */
+    public List<double[]> ballsFor(boolean blue) {
+        List<double[]> out = new ArrayList<>();
+        for (double[] b : lastBalls) {
+            boolean theirs = b[2] > 0 && (b[3] > 0) != blue;
+            if (!theirs) {
+                out.add(new double[] {b[0], b[1], b[2]});
+            }
+        }
+        return out;
     }
 
     public List<double[]> robots() {

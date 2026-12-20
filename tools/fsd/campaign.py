@@ -29,37 +29,33 @@ TEST_SEED = 4242
 SETTINGS = ((1.0, 0.3), (1.3, 0.3), (1.0, 0.8))  # (opponent skill, chance of a defender)
 
 
-def score(actor, device):
-    """Mean red points per match over fixed test matches, minus a cost for bumping."""
+def play(make_policy):
+    """Means per match over the fixed test matches. value = winning margin (our alliance's points
+    minus theirs, fouls included), with a small cost for bumping."""
     totals = []
     for skill, defense in SETTINGS:
         field = sim.Field(TEST_MATCHES, seed=TEST_SEED, opponent_skill=skill, defense=defense)
         obs = field.observe()
-        policy = rl.network_policy(actor, device)
-        points = bumps = tips = flower = 0.0
+        policy = make_policy()
+        sums = {}
         for _ in range(int(round(sim.MATCH_S / sim.DT))):
             obs, _, _, info = field.step(policy(field, obs))
-            points += info["points"].sum()
-            bumps += info["contacts"].sum()
-            tips += info["tips"].sum()
-            flower += info["flower"].sum()
-        totals.append((points / TEST_MATCHES, bumps / TEST_MATCHES, tips / TEST_MATCHES, flower / TEST_MATCHES))
-    t = np.array(totals).mean(0)
-    return {"value": t[0] - 0.5 * t[1], "points": t[0], "bumps": t[1], "tips": t[2], "flower": t[3]}
+            for k, v in info.items():
+                sums[k] = sums.get(k, 0.0) + float(v.sum())
+        totals.append({k: v / TEST_MATCHES for k, v in sums.items()})
+    r = {k: float(np.mean([t[k] for t in totals])) for k in totals[0]}
+    r["bumps"] = r["contacts"]
+    r["margin"] = r["points"] - r["opp_points"]
+    r["value"] = r["margin"] - 0.2 * r["bumps"]
+    return r
+
+
+def score(actor, device):
+    return play(lambda: rl.network_policy(actor, device))
 
 
 def scripted_score():
-    totals = []
-    for skill, defense in SETTINGS:
-        field = sim.Field(TEST_MATCHES, seed=TEST_SEED, opponent_skill=skill, defense=defense)
-        points = bumps = 0.0
-        for _ in range(int(round(sim.MATCH_S / sim.DT))):
-            _, _, _, info = field.step(sim.scripted_action(field))
-            points += info["points"].sum()
-            bumps += info["contacts"].sum()
-        totals.append((points / TEST_MATCHES, bumps / TEST_MATCHES))
-    p, b = np.array(totals).mean(0)
-    return {"value": p - 0.5 * b, "points": p, "bumps": b}
+    return play(lambda: (lambda field, obs: sim.scripted_action(field)))
 
 
 def train_round(args, init, out, seed, skill, defense):
@@ -89,9 +85,10 @@ def main():
     if not os.path.exists(log):
         with open(log, "w", newline="") as f:
             csv.writer(f).writerow(["round", "time", "skill", "defense", "challenger_value", "champion_value",
-                                    "kept", "points", "tips", "bumps", "flower"])
+                                    "kept", "points", "opp_points", "win", "tips", "bumps", "fouls", "flower", "parked"])
     base = scripted_score()
-    print(f"scripted cycle on the test matches: {base['points']:.1f} red points, {base['bumps']:.1f} bumps",
+    print(f"scripted cycle on the test matches: {base['points']:.1f} to {base['opp_points']:.1f}, "
+          f"wins {base['win']:.0%}, {base['bumps']:.1f} bumps",
           flush=True)
     if not os.path.exists(champion) and not args.init:
         print("no champion yet: first copying the teacher driver", flush=True)
@@ -125,12 +122,14 @@ def main():
         with open(log, "a", newline="") as f:
             csv.writer(f).writerow([rnd, time.strftime("%Y-%m-%d %H:%M"), f"{skill:.2f}", f"{defense:.2f}",
                                     f"{res['value']:.2f}", f"{best['value']:.2f}", int(kept),
-                                    f"{best['points']:.2f}", f"{best['tips']:.2f}", f"{best['bumps']:.2f}",
-                                    f"{best['flower']:.2f}"])
+                                    f"{best['points']:.2f}", f"{best['opp_points']:.2f}", f"{best['win']:.3f}",
+                                    f"{best['tips']:.2f}", f"{best['bumps']:.2f}", f"{best['fouls']:.2f}",
+                                    f"{best['flower']:.2f}", f"{best['parked']:.2f}"])
         print(f"round {rnd} ({(time.time() - t0) / 60:.0f} min, opponents x{skill:.2f}): challenger "
-              f"{res['points']:.1f} pts {res['bumps']:.1f} bumps -> {'NEW CHAMPION' if kept else 'kept old'};"
-              f" champion {best['points']:.1f} pts, {best['tips']:.2f} tips, {best['flower']:.1f} from flowers"
-              f" (scripted {base['points']:.1f})", flush=True)
+              f"{res['points']:.1f}-{res['opp_points']:.1f} -> {'NEW CHAMPION' if kept else 'kept old'}; champion"
+              f" {best['points']:.1f}-{best['opp_points']:.1f}, wins {best['win']:.0%}, {best['tips']:.2f} tips,"
+              f" {best['fouls']:.1f} foul pts, {best['flower']:.1f} from flowers, parks {best['parked']:.0%}"
+              f" (scripted {base['points']:.1f}-{base['opp_points']:.1f}, wins {base['win']:.0%})", flush=True)
 
 
 if __name__ == "__main__":
