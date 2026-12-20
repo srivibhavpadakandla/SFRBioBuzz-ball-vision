@@ -37,4 +37,15 @@ public class TurretHiveLockTestMathTest {
         double small = TurretHiveLockTest.lockPower(100);
         assertTrue(small > 0 && small < TurretHiveLockTest.MAX_LOCK_POWER);
     }
+
+    @Test
+    public void targetsOutsideTheTravelGoToTheNearestEnd() {
+        double tpd = TurretHiveLockTest.TICKS_PER_DEGREE;
+        double low = 0, high = 270 * tpd;
+        assertEquals(100 * tpd, TurretHiveLockTest.reachable(100 * tpd, low, high), 1e-6);
+        assertEquals(270 * tpd, TurretHiveLockTest.reachable(300 * tpd, low, high), 1e-6);
+        assertEquals(0, TurretHiveLockTest.reachable(-40 * tpd, low, high), 1e-6);
+        // -100 deg is the same direction as +260 deg, which is inside the travel
+        assertEquals(260 * tpd, TurretHiveLockTest.reachable(-100 * tpd, low, high), 1e-6);
+    }
 }

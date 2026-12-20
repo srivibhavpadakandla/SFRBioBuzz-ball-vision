@@ -31,6 +31,10 @@ public class TurretHiveLockTest extends OpMode {
     public static double TOLERANCE_TICKS = 15;
     public static double CAMERA_YAW_DEGREES = 0;   // chassis mount only: how far left of straight ahead it points
     static final double TICKS_PER_DEGREE = RobotConfig.TURRET_TICKS_PER_REV / 360.0;
+    // The turret only turns about 270 degrees, not a full circle. RobotConfig's limits allow ~360, so this
+    // test keeps to its own window: from RobotConfig's low end, TRAVEL_DEGREES to the left.
+    public static double TRAVEL_DEGREES = 270;
+    public static double LOW_LIMIT_TICKS = RobotConfig.MIN_TURRET_TICKS + RobotConfig.TURRET_LIMIT_TICK_TOLERANCE;
 
     private final RobotHardware robot = new RobotHardware();
     private Turret turret;
@@ -88,7 +92,15 @@ public class TurretHiveLockTest extends OpMode {
         }
 
         boolean locking = gamepad1.a && !Double.isNaN(targetTicks);
-        double power = locking ? lockPower(targetTicks - here) : 0;
+        double low = LOW_LIMIT_TICKS;
+        double high = LOW_LIMIT_TICKS + TRAVEL_DEGREES * TICKS_PER_DEGREE;
+        double aim = Double.isNaN(targetTicks) ? Double.NaN : reachable(targetTicks, low, high);
+        boolean outOfReach = !Double.isNaN(aim) && Math.abs(aim - targetTicks) > TOLERANCE_TICKS
+                && Math.abs(Math.abs(aim - targetTicks) - RobotConfig.TURRET_TICKS_PER_REV) > TOLERANCE_TICKS;
+        double power = locking ? lockPower(aim - here) : 0;
+        if ((power > 0 && here >= high) || (power < 0 && here <= low)) {
+            power = 0; // at the end of the 270 degree travel
+        }
         if (power == 0) {
             turret.stopTurret();
         } else {
@@ -98,8 +110,10 @@ public class TurretHiveLockTest extends OpMode {
         telemetry.addData("hive tags", Double.isNaN(tx) ? "none seen" : String.format("tx %.1f deg", tx));
         telemetry.addData("status", !gamepad1.a ? "hold A to lock on"
                 : Double.isNaN(targetTicks) ? "no hive seen yet"
+                : outOfReach ? "hive is outside the 270 deg travel: waiting at the limit"
                 : !Double.isNaN(tx) && Math.abs(tx) < LOCKED_DEGREES ? "LOCKED" : "turning");
-        telemetry.addData("turret / target ticks", "%.0f / %.0f", here, targetTicks);
+        telemetry.addData("turret / aim ticks", "%.0f / %.0f", here, aim);
+        telemetry.addData("travel (deg)", "%.0f to %.0f", low / TICKS_PER_DEGREE, high / TICKS_PER_DEGREE);
         telemetry.addData("power", "%.2f", power);
         telemetry.update();
     }
@@ -153,6 +167,20 @@ public class TurretHiveLockTest extends OpMode {
             return turretTicks + leftDegrees * TICKS_PER_DEGREE;
         }
         return (leftDegrees + CAMERA_YAW_DEGREES) * TICKS_PER_DEGREE;
+    }
+
+    /**
+     * The same direction inside the turret's travel: a full turn either way if that lands inside,
+     * otherwise the nearest end, so the turret waits at the limit instead of fighting the hard stop.
+     */
+    static double reachable(double target, double low, double high) {
+        for (double t : new double[] {target, target - RobotConfig.TURRET_TICKS_PER_REV,
+                target + RobotConfig.TURRET_TICKS_PER_REV}) {
+            if (t >= low && t <= high) {
+                return t;
+            }
+        }
+        return Range.clip(target, low, high);
     }
 
     static double lockPower(double errorTicks) {
