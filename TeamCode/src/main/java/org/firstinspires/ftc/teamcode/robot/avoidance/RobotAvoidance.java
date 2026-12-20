@@ -25,6 +25,12 @@ public class RobotAvoidance {
     private String problem = "";
     private boolean enabled;
     private int lastSightings;
+    private final CrashDetector crash = new CrashDetector();
+    /** Where we hit something: {x, y, 0, 0, forgetAtS}. Avoided like a robot standing still. */
+    private final List<double[]> crashMarks = new ArrayList<>();
+    private double lastNowS;
+    private int crashCount;
+    private String lastCrash = "none";
 
     public RobotAvoidance(HardwareMap hardwareMap, Configuration plannerConfiguration) {
         pathGuard = new PathGuard(plannerConfiguration);
@@ -42,6 +48,7 @@ public class RobotAvoidance {
 
     /** Call once per loop with our pose (heading in radians). */
     public void update(double robotX, double robotY, double headingRad, double nowS) {
+        lastNowS = nowS;
         if (detector == null) {
             return;
         }
@@ -69,25 +76,70 @@ public class RobotAvoidance {
 
     /** Call just before asking Bass for a path, so it plans around the robots seen. */
     public void prepareForPlanning() {
-        pathGuard.setRobots(enabled ? tracker.confirmed() : new ArrayList<double[]>());
+        pathGuard.setRobots(obstacles());
     }
 
     public boolean isPathBlocked(double robotX, double robotY, List<double[]> pathPoints) {
-        return enabled && PathGuard.isBlocked(robotX, robotY, pathPoints, tracker.confirmed());
+        return PathGuard.isBlocked(robotX, robotY, pathPoints, obstacles());
+    }
+
+    /** Robots the camera sees (when on), plus places we recently crashed into. */
+    private List<double[]> obstacles() {
+        List<double[]> all = new ArrayList<>(enabled ? tracker.confirmed() : new ArrayList<double[]>());
+        for (int i = crashMarks.size() - 1; i >= 0; i--) {
+            if (crashMarks.get(i)[4] <= lastNowS) {
+                crashMarks.remove(i);
+            }
+        }
+        for (double[] m : crashMarks) {
+            all.add(new double[] {m[0], m[1], 0, 0});
+        }
+        return all;
     }
 
     /**
-     * For automatic drives: keep going, dodge, re-plan or carry on after a dodge. Always
-     * CONTINUE when avoidance is off.
+     * For automatic drives: keep going, dodge, back off after a crash, re-plan, or carry on after
+     * a dodge. Crash detection works even with the camera off.
      *
      * @param goalX where the drive is going, or NaN when holding still
+     * @param driving true while the drive is meant to be moving us (the follower is busy)
      */
     public DodgeController.Action step(double robotX, double robotY, double headingRad, double goalX, double goalY,
-                                       List<double[]> pathPoints, double nowS) {
-        if (!enabled) {
+                                       List<double[]> pathPoints, boolean driving, double nowS) {
+        lastNowS = nowS;
+        boolean watchForCrash = AvoidanceConfig.CRASH_DETECTION_ON && driving && !dodge.isDodging();
+        CrashDetector.Crash hit = crash.update(robotX, robotY, headingRad, goalX, goalY, watchForCrash, nowS);
+        if (hit != null) {
+            return onCrash(hit, robotX, robotY, headingRad, nowS);
+        }
+        List<double[]> robots = obstacles();
+        if (!enabled && !dodge.isDodging() && crashMarks.isEmpty()) {
             return DodgeController.Action.CONTINUE;
         }
-        return dodge.step(robotX, robotY, headingRad, goalX, goalY, tracker.confirmed(), pathPoints, nowS);
+        return dodge.step(robotX, robotY, headingRad, goalX, goalY, robots, pathPoints, nowS);
+    }
+
+    private DodgeController.Action onCrash(CrashDetector.Crash hit, double x, double y, double headingRad, double nowS) {
+        crashCount++;
+        lastCrash = String.format("%s at (%.0f, %.0f), %.1f s", hit.kind, x, y, nowS);
+        // Mark what we hit just past our edge, the size of a robot, so the planner goes around it.
+        double reach = AvoidanceConfig.ourExtentIn(Math.atan2(hit.dirY, hit.dirX) - headingRad)
+                + AvoidanceConfig.OTHER_RADIUS_IN;
+        crashMarks.add(new double[] {x + hit.dirX * reach, y + hit.dirY * reach, 0, 0,
+                nowS + AvoidanceConfig.CRASH_REMEMBER_S});
+        if (dodge.startBackOff(x, y, headingRad, hit.dirX, hit.dirY, nowS)) {
+            return DodgeController.Action.DODGE;
+        }
+        return DodgeController.Action.REPLAN;
+    }
+
+    /** How many crashes this run, and the last one, for telemetry. */
+    public int crashCount() {
+        return crashCount;
+    }
+
+    public String lastCrash() {
+        return lastCrash;
     }
 
     /** Where to drive to get out of the way, after {@link #step} returned DODGE. */
@@ -96,19 +148,20 @@ public class RobotAvoidance {
     }
 
     public boolean isDodging() {
-        return enabled && dodge.isDodging();
+        return dodge.isDodging();
     }
 
     /** Forget any dodge in progress, e.g. when the driver takes over. */
     public void resetDodge() {
         dodge.reset();
+        crash.reset();
     }
 
     /** Turns the assist on or off. It cannot be turned on without a webcam. */
     public void setEnabled(boolean on) {
         enabled = on && detector != null;
         if (!enabled) {
-            pathGuard.setRobots(new ArrayList<double[]>());
+            pathGuard.setRobots(obstacles());
             dodge.reset();
         }
     }

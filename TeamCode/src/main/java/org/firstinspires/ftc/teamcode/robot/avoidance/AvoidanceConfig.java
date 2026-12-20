@@ -82,6 +82,32 @@ public class AvoidanceConfig {
     public static double FIELD_EDGE_MARGIN_IN = 3.0;
     public static double FIELD_SIZE_IN = 141.5;
 
+    // ---- Crash detection (odometry only, works without the camera) ----
+    /** Turn crash detection on or off. */
+    public static boolean CRASH_DETECTION_ON = true;
+    /** Slower than this (in/s) while driving counts as not moving. TUNE */
+    public static double STALL_SPEED_IN_S = 2.0;
+    /** ...unless turning faster than this (deg/s): a turn in place is not a stall. */
+    public static double STALL_TURN_DEG_S = 20.0;
+    /** Not moving for this long while driving is a stall. TUNE */
+    public static double STALL_TIME_S = 0.6;
+    /** A bump needs at least this speed (in/s) first... TUNE */
+    public static double BUMP_MIN_SPEED_IN_S = 15.0;
+    /** ...and then losing this share of it... */
+    public static double BUMP_DROP_FRACTION = 0.6;
+    /** ...within this long. Pedro braking is slower than this. TUNE */
+    public static double BUMP_WINDOW_S = 0.12;
+    /** Speed smoothing for crash detection: 0 = raw, near 1 = very smooth. */
+    public static double CRASH_SPEED_SMOOTHING = 0.3;
+    /** Closer than this to the goal, Pedro slows down on purpose: no crash checks. */
+    public static double CRASH_IGNORE_NEAR_GOAL_IN = 10.0;
+    /** After a crash, back up this far, away from what we hit. */
+    public static double CRASH_BACKOFF_IN = 8.0;
+    /** The planner keeps away from where we hit something for this long. */
+    public static double CRASH_REMEMBER_S = 4.0;
+    /** No new crash is reported this soon after one. */
+    public static double CRASH_COOLDOWN_S = 1.0;
+
     // ---- Where a moving robot is going ----
     /** A robot slower than this is treated as standing still. */
     public static double MOVING_SPEED_IN_S = 4.0;

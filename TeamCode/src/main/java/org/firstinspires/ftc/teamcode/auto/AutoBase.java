@@ -227,7 +227,7 @@ public abstract class AutoBase extends OpMode {
                 .setExecute(() -> {
                     Pose here = drivetrain.follower.pose();
                     switch (avoidance.step(here.x(), here.y(), here.heading(), target.x(), target.y(),
-                            drivetrain.getLastPlannedPoints(), autoTimer.seconds())) {
+                            drivetrain.getLastPlannedPoints(), drivetrain.follower.isBusy(), autoTimer.seconds())) {
                         case DODGE:
                             dodged[0] = true;
                             double[] spot = avoidance.escapePoint();
@@ -486,6 +486,7 @@ public abstract class AutoBase extends OpMode {
         if (dodgeMessage != null) {
             telemetry.addData("Last dodge", dodgeMessage);
         }
+        telemetry.addData("Crashes", avoidance.crashCount() + ", last: " + avoidance.lastCrash());
         telemetry.update();
     }
 

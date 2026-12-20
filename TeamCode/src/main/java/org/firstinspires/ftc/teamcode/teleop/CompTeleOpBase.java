@@ -146,6 +146,7 @@ public abstract class CompTeleOpBase extends OpMode {
         telemetry.addData("Avoidance", avoidance.isEnabled()
                 ? String.format("ON, %d robot(s) mapped, %d sign(s) in view", avoidance.robots().size(), avoidance.lastFrameSightings())
                 : (avoidance.hasCamera() ? "OFF (back to turn on)" : "OFF, " + avoidance.problem()));
+        telemetry.addData("Crashes", avoidance.crashCount() + ", last: " + avoidance.lastCrash());
         telemetry.addData("loop time", loopTimer.milliseconds());
         loopTimer.reset();
         telemetry.update();
@@ -215,7 +216,8 @@ public abstract class CompTeleOpBase extends OpMode {
         Pose goal = goalOf(pathAction, here);
         // A return is a straight hop, not the last Bass path: there is no planned path to check.
         DodgeController.Action action = avoidance.step(here.x(), here.y(), here.heading(), goal.x(), goal.y(),
-                pathAction == PathAction.RETURN ? null : drivetrain.getLastPlannedPoints(), runtime.seconds());
+                pathAction == PathAction.RETURN ? null : drivetrain.getLastPlannedPoints(),
+                drivetrain.follower.following(), runtime.seconds());
         switch (action) {
             case DODGE:
                 hopToEscape(here);
@@ -226,7 +228,7 @@ public abstract class CompTeleOpBase extends OpMode {
                 break;
             default:
                 if (avoidance.isDodging()) {
-                    telemetry.addLine("MOVING OUT OF A ROBOT'S WAY");
+                    telemetry.addLine("MOVING OUT OF THE WAY");
                 } else if (!drivetrain.follower.following()) {
                     pathAction = PathAction.NONE; // arrived
                 }
@@ -299,7 +301,7 @@ public abstract class CompTeleOpBase extends OpMode {
             // Standing still. Get out of the way of a robot coming at us, then come back here.
             // Not while shooting: the driver is holding a fire button and wants the robot still.
             DodgeController.Action action = firingHeld ? DodgeController.Action.CONTINUE
-                    : avoidance.step(here.x(), here.y(), here.heading(), Double.NaN, Double.NaN, null, runtime.seconds());
+                    : avoidance.step(here.x(), here.y(), here.heading(), Double.NaN, Double.NaN, null, false, runtime.seconds());
             if (action == DodgeController.Action.DODGE) {
                 returnPose = here;
                 pathAction = PathAction.RETURN;

@@ -96,6 +96,30 @@ public class DodgeController {
         return true;
     }
 
+    /**
+     * After a crash: back away from what we hit, along the way we came. Afterwards it ends like a
+     * dodge, with RESUME. False when there is no room behind us (then just re-plan).
+     *
+     * @param dirX unit vector from us toward what we hit
+     */
+    public boolean startBackOff(double x, double y, double headingRad, double dirX, double dirY, double nowS) {
+        this.headingRad = headingRad;
+        double halfX = halfSizeX(headingRad);
+        double halfY = halfSizeY(headingRad);
+        for (double step = AvoidanceConfig.CRASH_BACKOFF_IN; step >= AvoidanceConfig.CRASH_BACKOFF_IN / 2; step -= 2) {
+            double bx = x - dirX * step;
+            double by = y - dirY * step;
+            if (insideField(bx, by, halfX, halfY) && !insideStructure(bx, by, halfX, halfY, structures)) {
+                escape = new double[] {bx, by};
+                dodging = true;
+                dodgeStartS = nowS;
+                dodgesInARow++;
+                return true;
+            }
+        }
+        return false;
+    }
+
     public boolean isDodging() {
         return dodging;
     }
