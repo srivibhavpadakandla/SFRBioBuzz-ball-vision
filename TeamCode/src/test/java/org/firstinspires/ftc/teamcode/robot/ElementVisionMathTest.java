@@ -54,4 +54,22 @@ public class ElementVisionMathTest {
 
         assertEquals(pollen * 3.6 / 2.8, nectar, 1e-9);
     }
+
+    @Test
+    public void nectarInTheWayIsAvoided() {
+        // straight ahead 40 in; nectar 20 in ahead, 2 deg off: in the way. Far to the side: not.
+        org.junit.Assert.assertTrue(ElementVision.isInTheWay(0, 40, 2, 20));
+        org.junit.Assert.assertFalse(ElementVision.isInTheWay(0, 40, 40, 20));
+        // nectar behind the pollen, well past it: not in the way
+        org.junit.Assert.assertFalse(ElementVision.isInTheWay(0, 20, 0, 60));
+        java.util.List<double[]> pollen = new java.util.ArrayList<>();
+        pollen.add(new double[] {0, 30, 0, 0});    // nearest, but blocked
+        pollen.add(new double[] {-30, 45, 0, 1});  // farther, clear
+        java.util.List<double[]> nectar = new java.util.ArrayList<>();
+        nectar.add(new double[] {0, 25});
+        org.junit.Assert.assertEquals(1, ElementVision.nearestClear(pollen, nectar)[3], 0);
+        org.junit.Assert.assertEquals(0, ElementVision.nearestClear(pollen, new java.util.ArrayList<>())[3], 0);
+        nectar.add(new double[] {-30, 20});
+        org.junit.Assert.assertNull(ElementVision.nearestClear(pollen, nectar));
+    }
 }

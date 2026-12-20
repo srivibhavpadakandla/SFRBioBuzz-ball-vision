@@ -16,7 +16,6 @@ import org.junit.Test;
 /** Runs Element Vision Test in the simulator. It starts at (72, 72) facing up the field (+y). */
 public class BallPickupSimulationTest {
     private static final String WAITING = "waiting (hold A to find a ball)";
-    private static final String NO_BALL = "no ball in a full turn (let go of A to look again)";
     private static final String BLOCKED = ElementVisionTest.BLOCKED;
 
     private final PickupSimulation sim = new PickupSimulation();
@@ -43,8 +42,10 @@ public class BallPickupSimulationTest {
 
         assertTrue("the intake went over the ball", sim.runUntil(() -> sim.collected, 15));
         assertTrue("the intake was running when it did", sim.collectedWithIntakeOn);
-        assertTrue("with no more balls it turns once round and stops", sim.runUntil(() -> NO_BALL.equals(sim.shown("doing")), 20));
-        assertStaysPut();
+        double turnedBefore = sim.turnedDegrees;
+        assertTrue("with the ball taken in it turns to look for the next",
+                sim.runUntil(() -> sim.turnedDegrees > turnedBefore + 360, 20));
+        assertEquals("turning to look for a ball", sim.shown("doing"));
         assertEquals("the intake is off again", 0, sim.intakePower(), 0);
     }
 
@@ -69,14 +70,12 @@ public class BallPickupSimulationTest {
     }
 
     @Test
-    public void turnsOnceRoundAndStopsWhenThereIsNoBall() throws InterruptedException {
+    public void keepsTurningToLookWhenThereIsNoBall() throws InterruptedException {
         start(72, 72);
         sim.gamepad.a = true;
 
-        assertTrue(sim.runUntil(() -> NO_BALL.equals(sim.shown("doing")), 25));
-        assertTrue("turned about once round, but turned " + sim.turnedDegrees,
-                sim.turnedDegrees > 355 && sim.turnedDegrees < 400);
-        assertStaysPut();
+        assertTrue(sim.runUntil(() -> sim.turnedDegrees > 400, 25));
+        assertEquals("turning to look for a ball", sim.shown("doing"));
     }
 
     @Test

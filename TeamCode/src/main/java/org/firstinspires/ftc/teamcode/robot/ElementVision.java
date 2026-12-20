@@ -46,6 +46,11 @@ public class ElementVision implements VisionProcessor {
     private static final double[] DIAMETER_INCHES = {2.8, 3.6, 3.6};        // POLLEN is smaller than NECTAR
     /** Our intake cannot take NECTAR: only POLLEN is offered as the ball to go after. NECTAR is still boxed. */
     static final boolean POLLEN_ONLY = true;
+    static final boolean AVOID_NECTAR = true; // skip pollen with a nectar ball in the way
+    // Half the robot's width plus a ball's radius: a nectar ball closer than this to the straight line to
+    // a pollen ball would be hit on the way.
+    static final double NECTAR_CLEARANCE_INCHES = 11;
+    private volatile int latestNectarCount = 0;
     private static final int POLLEN = 0;
 
     private final Interpreter model;
@@ -210,7 +215,8 @@ public class ElementVision implements VisionProcessor {
         modelInput.put(pixels).rewind();
         model.runForMultipleInputsOutputs(new Object[] {modelInput}, modelOutputs);
 
-        double[] nearest = null;
+        List<double[]> pollen = new ArrayList<>(); // {angle, distance, color, box index}
+        List<double[]> nectar = new ArrayList<>(); // {angle, distance}
         for (int i = 0; i < scores[0].length; i++) {
             int color = Math.round(classes[0][i]);
             if (scores[0][i] < MIN_CONFIDENCE || color < 0 || color >= COLOR_NAMES.length) {
@@ -225,15 +231,66 @@ public class ElementVision implements VisionProcessor {
                 continue;
             }
             seenBoxes.add(box.clone());
+            double angle = angleDegrees(middleX, centerX, focalLengthPixels);
             if (POLLEN_ONLY && color != POLLEN) {
-                continue;
-            }
-            if (nearest == null || distance < nearest[1]) {
-                nearest = new double[] {angleDegrees(middleX, centerX, focalLengthPixels), distance, color, System.nanoTime()};
-                Collections.swap(seenBoxes, 0, seenBoxes.size() - 1);
+                nectar.add(new double[] {angle, distance});
+            } else {
+                pollen.add(new double[] {angle, distance, color, seenBoxes.size() - 1});
             }
         }
+        double[] chosen = AVOID_NECTAR ? nearestClear(pollen, nectar) : nearestClear(pollen, new ArrayList<>());
+        latestNectarCount = nectar.size();
+        if (chosen == null) {
+            seenBoxes.add(0, new float[4]); // nothing to drive to: no box is pink
+            return null;
+        }
+        Collections.swap(seenBoxes, 0, (int) chosen[3]);
+        double[] nearest = new double[] {chosen[0], chosen[1], chosen[2], System.nanoTime()};
         return nearest;
+    }
+
+    /** The nearest pollen with no nectar in the way of driving straight to it, or null. */
+    static double[] nearestClear(List<double[]> pollen, List<double[]> nectar) {
+        double[] best = null;
+        for (double[] p : pollen) {
+            if (best != null && p[1] >= best[1]) {
+                continue;
+            }
+            boolean blocked = false;
+            for (double[] n : nectar) {
+                if (isInTheWay(p[0], p[1], n[0], n[1])) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (!blocked) {
+                best = p;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * True if a nectar ball is in the strip the robot drives through on its way straight to a pollen ball.
+     * Angles are degrees right of straight ahead; distances are inches ahead of the camera.
+     */
+    static boolean isInTheWay(double pollenAngle, double pollenAhead, double nectarAngle, double nectarAhead) {
+        double px = pollenAhead;
+        double py = pollenAhead * Math.tan(Math.toRadians(pollenAngle));
+        double nx = nectarAhead;
+        double ny = nectarAhead * Math.tan(Math.toRadians(nectarAngle));
+        double length = Math.hypot(px, py);
+        double along = (nx * px + ny * py) / length; // how far along the way to the pollen
+        if (along < 0 || along > length + NECTAR_CLEARANCE_INCHES) {
+            return false;
+        }
+        double sideways = Math.abs(nx * py - ny * px) / length;
+        return sideways < NECTAR_CLEARANCE_INCHES;
+    }
+
+    /** Nectar balls in the last frame. Our robot can't take them in, so it steers clear. */
+    public int getNectarCount() {
+        return latestNectarCount;
     }
 
     static double angleDegrees(double x, double centerX, double focalLengthPixels) {

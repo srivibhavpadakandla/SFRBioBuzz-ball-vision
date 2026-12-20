@@ -17,7 +17,9 @@ import org.firstinspires.ftc.teamcode.robot.RobotHardware;
 
 /**
  * Shows the nearest ball's angle and distance, from init on. After start, hold A: the robot turns on the
- * spot until the camera sees a ball (one full turn at most), then Pedro drives to it. Let go of A, or move
+ * spot until the camera sees a ball, then Pedro drives to it. Once the ball has gone into the
+ * intake it turns again to find the next. Only pollen is picked (our robot can't take in nectar), and a
+ * pollen ball with nectar in the way is skipped. Let go of A, or move
  * a stick, to take over. Everything is slow on purpose.
  * The intake runs while Pedro drives to a ball and while a ball is close, then stays on for a moment,
  * because a ball about to be picked up is under the camera and out of its view. The flower ramp stays up.
@@ -39,8 +41,7 @@ public class ElementVisionTest extends OpMode {
     // rolling at all.
     static final double BALL_SPEED_INCHES_PER_SECOND = 16;
     private static final double STICK_SCALE = 0.35; // full stick gives this much power
-    private static final double SEARCH_TURN_POWER = 0.25; // turning on the spot to look for a ball
-    private static final double FULL_TURN_DEGREES = 360;
+    private static final double SEARCH_TURN_POWER = 0.35; // turning on the spot to look for a ball (was 0.25)
     private static final double STEADY_SECONDS = 0.75; // stand still with the ball in view this long before driving
     private static final double FLICKER_SECONDS = 0.3; // a ball missing for less than this is still there
     static final double PICKUP_INCHES = 18; // a ball this close to the camera is about to go under it
@@ -211,7 +212,7 @@ public class ElementVisionTest extends OpMode {
         return turnToSearch(follower, here.heading(), now);
     }
 
-    /** One full turn on the spot at most. Stops if the robot is not turning, as when it is against a wall. */
+    /** Keeps turning on the spot until a ball is seen. Stops if the robot is not turning, as when it is against a wall. */
     private String turnToSearch(Follower follower, double headingRadians, double now) {
         if (Double.isNaN(searchHeadingRadians)) {
             lastMovingSeconds = now; // the search starts here
@@ -219,10 +220,6 @@ public class ElementVisionTest extends OpMode {
             searchTurnedDegrees += Math.abs(headingChangeDegrees(searchHeadingRadians, headingRadians));
         }
         searchHeadingRadians = headingRadians;
-        if (searchTurnedDegrees >= FULL_TURN_DEGREES) {
-            follower.manual(0, 0, 0);
-            return "no ball in a full turn (let go of A to look again)";
-        }
         if (searchTurnedDegrees - searchCheckpointDegrees >= TURNING_DEGREES) {
             searchCheckpointDegrees = searchTurnedDegrees;
             lastMovingSeconds = now;
@@ -257,6 +254,7 @@ public class ElementVisionTest extends OpMode {
         telemetry.addData("ball", vision.elementDetected() ? vision.getElementColor() : "none");
         telemetry.addData("tx (deg, + is right)", vision.getElementDeltaX());
         telemetry.addData("distance (in)", vision.getElementDistanceInches());
+        telemetry.addData("nectar seen (steering clear)", vision.getNectarCount());
     }
 
     /** Where the robot's centre should end up so that the intake has gone over the ball. */

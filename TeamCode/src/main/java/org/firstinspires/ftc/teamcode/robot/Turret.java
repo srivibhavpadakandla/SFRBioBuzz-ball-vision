@@ -482,6 +482,17 @@ public class Turret {
         return Range.clip(target, low, high);
     }
 
+    /** True if the turret can point this way (this position or a full turn either way) inside its travel. */
+    public static boolean isReachable(double targetTicks) {
+        for (double t : new double[] {targetTicks, targetTicks - RobotConfig.TURRET_TICKS_PER_REV,
+                targetTicks + RobotConfig.TURRET_TICKS_PER_REV}) {
+            if (t >= travelLowTicks() && t <= travelHighTicks()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Slow power for an error in degrees; 0 inside the deadband. */
     public static double limelightPower(double errorDegrees, boolean locked) {
         double deadband = locked ? llUnlockDegrees : llLockedDegrees;
@@ -505,6 +516,16 @@ public class Turret {
             return false;
         }
         return aimAtTicks(llTargetTicks);
+    }
+
+    /**
+     * Turret position (ticks) that points at a spot dx, dy inches away on the field, for a robot facing
+     * headingDegrees. The turret's zero faces the robot's front and its ticks grow turning left, as in
+     * targetHeadingToTargetPos. Use with aimAtTicks, which keeps it inside the travel.
+     */
+    public static double ticksToward(double dx, double dy, double headingDegrees) {
+        double turretDegrees = Math.IEEEremainder(Math.toDegrees(Math.atan2(dy, dx)) - headingDegrees, 360.0);
+        return turretDegrees * ticksPerDegree();
     }
 
     /** Turn slowly to a turret position, kept inside the travel. Returns true when there. */

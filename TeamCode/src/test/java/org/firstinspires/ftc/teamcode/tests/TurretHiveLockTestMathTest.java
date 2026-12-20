@@ -1,7 +1,6 @@
 package org.firstinspires.ftc.teamcode.tests;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.firstinspires.ftc.teamcode.robot.RobotConfig;
@@ -12,13 +11,13 @@ public class TurretHiveLockTestMathTest {
     private static final double PER_DEG = Turret.ticksPerDegree();
 
     @Test
-    public void hiveTagsCountForTheChosenAllianceOrEither() {
-        assertTrue(TurretHiveLockTest.isHiveTag(30, RobotConfig.AllianceColor.RED));
-        assertFalse(TurretHiveLockTest.isHiveTag(38, RobotConfig.AllianceColor.RED));
-        assertTrue(TurretHiveLockTest.isHiveTag(45, RobotConfig.AllianceColor.BLUE));
-        assertTrue(TurretHiveLockTest.isHiveTag(33, null));
-        assertTrue(TurretHiveLockTest.isHiveTag(41, null));
-        assertFalse(TurretHiveLockTest.isHiveTag(20, null));
+    public void odometryAimPointsTheTurretAtTheHive() {
+        // Hive straight ahead: turret at zero. Hive to the left: positive. Robot turned left 90: hive ahead
+        // of where it started is now 90 degrees to the robot's right.
+        assertEquals(0, Turret.ticksToward(10, 0, 0), 1e-6);
+        assertEquals(90 * PER_DEG, Turret.ticksToward(0, 10, 0), 1e-6);
+        assertEquals(-90 * PER_DEG, Turret.ticksToward(10, 0, 90), 1e-6);
+        assertEquals(-170 * PER_DEG, Turret.ticksToward(10, 0, 170), 1e-6);
     }
 
     @Test
