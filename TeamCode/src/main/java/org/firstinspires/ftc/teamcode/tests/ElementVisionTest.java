@@ -4,16 +4,24 @@ import com.pedropathing.api.Paths;
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.teamcode.robot.DataStorage;
 import org.firstinspires.ftc.teamcode.robot.Drivetrain;
 import org.firstinspires.ftc.teamcode.robot.ElementVision;
+import org.firstinspires.ftc.teamcode.robot.FieldObstacles;
+
+import bass.BassPlanner;
 import org.firstinspires.ftc.teamcode.robot.Intake;
 import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.robot.RobotHardware;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Shows the nearest ball's angle and distance, from init on. After start, hold A: the robot turns on the
@@ -23,6 +31,8 @@ import org.firstinspires.ftc.teamcode.robot.RobotHardware;
  * a stick, to take over. Everything is slow on purpose.
  * The intake runs while Pedro drives to a ball and while a ball is close, then stays on for a moment,
  * because a ball about to be picked up is under the camera and out of its view. The flower ramp stays up.
+ * Driving to a ball follows a route from Bass around the hives, flowers, walls and any nectar in view, so
+ * the robot must start where the teleop starts (or carry its position over from an auto).
  * Nothing on the robot can see another robot. If the robot is meant to be driving or turning and is not
  * moving, something is in the way, so it stops and waits for A to be let go.
  * Needs the drive motors, the Pinpoint, the "logitech" webcam, the intake and trigger motors and the
@@ -69,6 +79,7 @@ public class ElementVisionTest extends OpMode {
     private double searchCheckpointDegrees = 0; // how far the search had turned when it last got somewhere
     private double lastMovingSeconds = 0;
     private boolean blocked = false; // until A is let go
+    private String route = "none yet";
 
     @Override
     public void init() {
@@ -132,6 +143,7 @@ public class ElementVisionTest extends OpMode {
         showBall();
         telemetry.addData("doing", doing);
         telemetry.addData("intake", intakeOn ? "on" : "off");
+        telemetry.addData("route", route);
     }
 
     @Override
@@ -152,9 +164,13 @@ public class ElementVisionTest extends OpMode {
         return new ElementVision(robot.logitech);
     }
 
-    /** Where the robot is when start is pressed. Any spot will do for finding balls. */
+    /**
+     * Where the robot is when start is pressed: where the auto left it, or the teleop's start spot. Bass
+     * routes around the hives from this, so the robot must really start there.
+     */
     protected Pose startPose() {
-        return poseFactory.of(72, 72, 90);
+        DataStorage stored = new DataStorage();
+        return stored.hasPose() ? stored.getPoseStoragePose() : poseFactory.of(132.75, 133, 0);
     }
 
     /** Runs every loop, straight after Pedro has worked out where the robot is. */
@@ -205,7 +221,7 @@ public class ElementVisionTest extends OpMode {
             Pose spot = pickupPose(here);
             resetSearch();
             lastMovingSeconds = now; // give it time to get going before calling it blocked
-            follower.follow(Paths.line(here, spot).linear(here, spot));
+            follower.follow(routeTo(here, spot));
             return "driving to the ball";
         }
         ballSeenSinceSeconds = Double.NaN;
@@ -231,6 +247,32 @@ public class ElementVisionTest extends OpMode {
         }
         follower.manual(0, 0, SEARCH_TURN_POWER);
         return "turning to look for a ball";
+    }
+
+    /**
+     * The way to the pickup spot, worked out by Bass around the hives, flowers and walls and any nectar the
+     * camera can see. If Bass finds no way, a straight line (the nectar check has already made sure no
+     * nectar is on it).
+     */
+    private Path routeTo(Pose here, Pose spot) {
+        List<double[]> nectar = new ArrayList<>();
+        for (double[] n : vision.getNectarSeen()) {
+            nectar.add(ballOnField(here.x(), here.y(), here.heading(), n[0], n[1]));
+        }
+        try {
+            BassPlanner planner = FieldObstacles.planner(nectar);
+            Path planned = drivetrain.bassToPath(here, spot, planner);
+            // A ball close to a hive or wall puts the pickup spot inside Bass's keep-out zone; then its route
+            // stops short or starts elsewhere, so only a route from here all the way to the spot is used.
+            if (planned != null && FieldObstacles.routeJoins(planner.getResultList(), here.x(), here.y(), spot.x(), spot.y())) {
+                route = "Bass, around the field and " + nectar.size() + " nectar";
+                return planned.linear(here, spot);
+            }
+            route = "straight (no Bass route all the way to the ball)";
+        } catch (RuntimeException e) {
+            route = "straight (Bass failed: " + e.getMessage() + ")";
+        }
+        return Paths.line(here, spot).linear(here, spot);
     }
 
     private void resetSearch() {
@@ -270,15 +312,21 @@ public class ElementVisionTest extends OpMode {
      * the distance is how far ahead of the camera the ball is, not how far away along that angle.
      */
     static double[] pickupSpot(double x, double y, double headingRadians, double txDegrees, double aheadOfCameraInches) {
+        double[] ball = ballOnField(x, y, headingRadians, txDegrees, aheadOfCameraInches);
+        double ballX = ball[0];
+        double ballY = ball[1];
+        double direction = Math.atan2(ballY - y, ballX - x);
+        double travel = Math.max(0, Math.hypot(ballX - x, ballY - y) - INTAKE_FORWARD_INCHES + DRIVE_PAST_INCHES);
+        return new double[] {x + travel * Math.cos(direction), y + travel * Math.sin(direction), direction};
+    }
+
+    /** {x, y} on the field of a ball the camera sees txDegrees to the right, aheadOfCameraInches ahead of it. */
+    static double[] ballOnField(double x, double y, double headingRadians, double txDegrees, double aheadOfCameraInches) {
         double ahead = CAMERA_FORWARD_INCHES + aheadOfCameraInches;
         double toTheRight = aheadOfCameraInches * Math.tan(Math.toRadians(txDegrees));
         double cos = Math.cos(headingRadians);
         double sin = Math.sin(headingRadians);
-        double ballX = x + ahead * cos + toTheRight * sin;
-        double ballY = y + ahead * sin - toTheRight * cos;
-        double direction = Math.atan2(ballY - y, ballX - x);
-        double travel = Math.max(0, Math.hypot(ballX - x, ballY - y) - INTAKE_FORWARD_INCHES + DRIVE_PAST_INCHES);
-        return new double[] {x + travel * Math.cos(direction), y + travel * Math.sin(direction), direction};
+        return new double[] {x + ahead * cos + toTheRight * sin, y + ahead * sin - toTheRight * cos};
     }
 
     /** How far the robot turned between two headings, in degrees from -180 to 180, the short way round. */

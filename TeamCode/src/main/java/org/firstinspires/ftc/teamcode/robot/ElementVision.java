@@ -51,6 +51,7 @@ public class ElementVision implements VisionProcessor {
     // a pollen ball would be hit on the way.
     static final double NECTAR_CLEARANCE_INCHES = 11;
     private volatile int latestNectarCount = 0;
+    private volatile List<double[]> latestNectar = new ArrayList<>(); // {angle, distance} each
     private static final int POLLEN = 0;
 
     private final Interpreter model;
@@ -240,6 +241,7 @@ public class ElementVision implements VisionProcessor {
         }
         double[] chosen = AVOID_NECTAR ? nearestClear(pollen, nectar) : nearestClear(pollen, new ArrayList<>());
         latestNectarCount = nectar.size();
+        latestNectar = nectar;
         if (chosen == null) {
             seenBoxes.add(0, new float[4]); // nothing to drive to: no box is pink
             return null;
@@ -286,6 +288,11 @@ public class ElementVision implements VisionProcessor {
         }
         double sideways = Math.abs(nx * py - ny * px) / length;
         return sideways < NECTAR_CLEARANCE_INCHES;
+    }
+
+    /** Nectar balls in the last frame, each {degrees right of straight ahead, inches ahead of the camera}. */
+    public List<double[]> getNectarSeen() {
+        return new ArrayList<>(latestNectar);
     }
 
     /** Nectar balls in the last frame. Our robot can't take them in, so it steers clear. */
