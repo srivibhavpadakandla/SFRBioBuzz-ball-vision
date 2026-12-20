@@ -8,6 +8,7 @@ import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.robot.avoidance.RobotAvoidance;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -18,6 +19,8 @@ import java.util.Locale;
  */
 public class FsdDriver {
     /** Re-send the hold target only when it moves this much, inches, or turns this much, radians. */
+    /** Our intake takes POLLEN only; NECTAR is never offered to the network (sim.py OUR_NECTAR_INTAKE). */
+    public static final boolean CAN_INTAKE_NECTAR = false;
     private static final double RETARGET_IN = 2;
     private static final double RETARGET_RAD = Math.toRadians(5);
 
@@ -68,7 +71,18 @@ public class FsdDriver {
         boolean blue = alliance == RobotConfig.AllianceColor.BLUE;
         return new WorldState(blue, timeLeftS, p.x(), p.y(), p.heading(),
                 v[0], v[1], drivetrain.getRobotAngularVelocity(), ballsHeld, hiveUpOf(hive),
-                avoidance.ballsFor(blue), avoidance.robots(), rampDown);
+                intakeable(avoidance.ballsFor(blue)), avoidance.robots(), rampDown);
+    }
+
+    /** The balls our robot can pick up, from {forward, left, isNectar} sightings. */
+    public static List<double[]> intakeable(List<double[]> balls) {
+        List<double[]> out = new ArrayList<>();
+        for (double[] b : balls) {
+            if (CAN_INTAKE_NECTAR || b[2] == 0) {
+                out.add(b);
+            }
+        }
+        return out;
     }
 
     public boolean hasNetwork() {

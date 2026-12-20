@@ -26,6 +26,8 @@ public final class Features {
     private static final double SPEED_SCALE = 60;
     private static final double TURN_SCALE = 6;
     private static final double RANGE_SCALE = 72;
+    /** Balls farther than this are left out: the network only ever saw closer ones (sim.py CAMERA_RANGE). */
+    public static final double BALL_RANGE_IN = 72;
     private static final double MATCH_S = 120;
     private static final double FULL = 4;
 
@@ -59,7 +61,12 @@ public final class Features {
         f[i++] = w.hiveUp;
         f[i++] = Math.max(0, w.timeLeftS) / MATCH_S;
 
-        List<double[]> balls = new ArrayList<>(w.balls);
+        List<double[]> balls = new ArrayList<>();
+        for (double[] ball : w.balls) {
+            if (Math.hypot(ball[0], ball[1]) < BALL_RANGE_IN) {
+                balls.add(ball);
+            }
+        }
         balls.sort(Comparator.comparingDouble(o -> Math.hypot(o[0], o[1])));
         for (int k = 0; k < MAX_BALLS; k++) {
             if (k < balls.size()) {

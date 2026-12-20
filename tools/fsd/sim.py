@@ -63,6 +63,7 @@ HUMAN_ENTRY_S = 1.5  # the human player enters one NECTAR this often
 AUTO_TIP_CHANCE = 0.4    # 39% of alliances tip in AUTO
 FLOWER_SHOT_CHANCE = 0.02  # 1% of alliances ever score a FLOWER
 PARK_CHANCE = 0.9        # 94% of alliances score TELEOP park points
+OUR_NECTAR_INTAKE = False  # our robot cannot pick up NECTAR (other robots can)
 # Parking only scores on the very last step, so training adds a pull toward the park zone in
 # the last PARK_WINDOW_S and a bonus for ending parked. PARK_VALUE is what one park is worth
 # when picking the best network, on top of its 5 real points.
@@ -213,9 +214,11 @@ class Field:
     def endgame(self):
         return (MATCH_S - self.t) <= ENDGAME_S
 
-    def pickable(self, team):
-        """Floor elements a robot of this team may take: POLLEN and its own NECTAR (G408)."""
-        return (self.bstate == FLOOR) & ((KIND == 0) | (KIND == 1 + team))[None]
+    def pickable(self, r):
+        """Floor elements robot r may take: POLLEN and its own NECTAR (G408). Our robot (r 0)
+        has no NECTAR intake, so it takes POLLEN only."""
+        ok = (KIND == 0) if (r == 0 and not OUR_NECTAR_INTAKE) else ((KIND == 0) | (KIND == 1 + TEAM[r]))
+        return (self.bstate == FLOOR) & ok[None]
 
     # ---------- scripted robots ----------
     def scripted(self, r):
@@ -224,7 +227,7 @@ class Field:
         team = TEAM[r]
         p = self.pos[:, r]
         d = np.linalg.norm(self.ball - p[:, None], axis=-1)
-        d[~self.pickable(team)] = np.inf
+        d[~self.pickable(r)] = np.inf
         nearest = self.ball[np.arange(self.n), d.argmin(1)]
         has_ball = np.isfinite(d.min(1))
         spot = self.shoot_spot(team)
@@ -524,7 +527,7 @@ class Field:
             rel = self.ball - self.pos[:, r][:, None]
             dist = np.linalg.norm(rel, axis=-1)
             ang = np.abs(wrap(np.arctan2(rel[..., 1], rel[..., 0]) - self.head[:, r][:, None]))
-            can = self.pickable(TEAM[r]) & (dist < INTAKE_REACH) & (ang < INTAKE_HALF_ANGLE)
+            can = self.pickable(r) & (dist < INTAKE_REACH) & (ang < INTAKE_HALF_ANGLE)
             can &= (intake[:, r] & (self.held[:, r] < FULL))[:, None]
             take = can.any(1)
             idx = np.where(can, dist, np.inf).argmin(1)

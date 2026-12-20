@@ -54,6 +54,24 @@ public class FsdTest {
     }
 
     @Test
+    public void ballsBeyondTrainingRangeAreLeftOut() {
+        // The simulator never shows the network a ball 72 in or more away; the webcam reports to 96 in.
+        List<double[]> seen = Arrays.asList(new double[] {85, 0, 0}, new double[] {30, 5, 0});
+        double[] f = Features.encode(state(false, 70, 70, 0, 0, seen, NONE));
+        assertEquals(30 / 72.0, f[10], 1e-9);
+        assertEquals(1, f[13], 1e-9);
+        assertEquals(0, f[17], 1e-9); // second ball slot empty
+    }
+
+    @Test
+    public void onlyPollenIsOfferedToTheNetwork() {
+        List<double[]> seen = Arrays.asList(new double[] {20, 0, 1}, new double[] {40, 3, 0});
+        List<double[]> kept = FsdDriver.intakeable(seen);
+        assertEquals(1, kept.size());
+        assertEquals(40, kept.get(0)[0], 1e-9);
+    }
+
+    @Test
     public void nearestBallsComeFirst() {
         List<double[]> seen = Arrays.asList(new double[] {40, 0, 0}, new double[] {10, 0, 1});
         double[] f = Features.encode(state(false, 70, 70, 0, 0, seen, NONE));
