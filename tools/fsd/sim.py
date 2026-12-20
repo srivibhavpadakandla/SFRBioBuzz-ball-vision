@@ -55,11 +55,14 @@ OUR_FLOWER_SHOT = False  # can our robot put balls in the top of a FLOWER? (unkn
 CAMERA_HALF_FOV, CAMERA_RANGE = math.radians(27.5), 72.0
 ROBOT_SEE_RANGE, ROBOT_SEE_HALF_FOV = 96.0, math.radians(60)
 WALL_MARGIN, ROBOT_CLEARANCE = 10.0, 26.0  # SafetyFilter.java
-PIN_S, FOUL, HIVE_RAM_SPEED = 3.0, 20, 45.0  # ramming: driving straight into the frame this fast
+PIN_S, FOUL, HIVE_RAM_SPEED = 3.0, 20, 55.0  # ramming: driving straight into the frame this fast
 TIP, PARK, CELL_BALL, GARDEN_BALL, FLOWER_BALL, BOTTOM_NECTAR = 20, 5, 2, 1, 2, 5  # Table 10-2
 OPP_WEIGHT = 0.5     # how much the opponents' points count against our reward (1 = pure margin)
 HUMAN_ENTRY_S = 1.5  # the human player enters one NECTAR this often
-AUTO_TIP_CHANCE = 0.75  # most matches we watched had a TIP in AUTO
+# Calibrated on 36,876 real alliance results from FTCScout (realdata/fetch_scores.py):
+AUTO_TIP_CHANCE = 0.4    # 39% of alliances tip in AUTO
+FLOWER_SHOT_CHANCE = 0.02  # 1% of alliances ever score a FLOWER
+PARK_CHANCE = 0.9        # 94% of alliances score TELEOP park points
 
 # Hive cells (Drivetrain.getPedroDistanceToHive): [team][garden cell, park cell].
 CELLS = np.array([[[59.556, 53.84], [59.556, 80.759]], [[85.2165, 53.84], [85.2165, 80.759]]])
@@ -112,6 +115,7 @@ class Field:
         self.staged, self.owed, self.entry_cool = z(2, t=int), z(2, t=int), z(2)
         self.pin_t = z(ROBOTS)
         self.t, self.vmax = z(), z(ROBOTS)
+        self.ally_skill = z(2)
         self.tip_balls, self.hit_rate = z(t=int), z()
         self.flower_shot = z(ROBOTS, t=bool)
         self.parks = z(ROBOTS, t=bool)
@@ -154,13 +158,17 @@ class Field:
         self.pin_t[which] = 0
         self.t[which] = 0
         self.vmax[which] = rng.uniform(40, 65, (k, ROBOTS))
-        self.vmax[which, 2:] *= self.opponent_skill
+        # Alliances differ a lot (real TELEOP tips per alliance: mean 1.4, top 10% 4.9).
+        self.ally_skill[which] = np.exp(rng.normal(0, 0.35, (k, 2)))
+        self.ally_skill[which, 1] *= self.opponent_skill
+        self.vmax[which, 1] *= np.sqrt(self.ally_skill[which, 0])
+        self.vmax[which, 2:] *= np.sqrt(self.ally_skill[which, 1])[:, None]
         self.tip_balls[which] = rng.integers(5, 10, k)  # counting the NECTAR in the cell
         self.hit_rate[which] = rng.uniform(0.5, 0.85, k)
-        fs = rng.random((k, ROBOTS)) < 0.5
+        fs = rng.random((k, ROBOTS)) < FLOWER_SHOT_CHANCE
         fs[:, 0] = OUR_FLOWER_SHOT
         self.flower_shot[which] = fs
-        self.parks[which] = rng.random((k, ROBOTS)) < 0.7
+        self.parks[which] = rng.random((k, ROBOTS)) < PARK_CHANCE
         self.shooting[which] = False
         self.defender[which] = rng.random(k) < self.defense
         for e in np.nonzero(which)[0]:
@@ -572,8 +580,8 @@ class Field:
             kind = np.where(is_nec, 1 + team, 0)
             speed = np.linalg.norm(self.vel[:, r], axis=1)
             steady = self.hit_rate * np.exp(-speed / 45) * np.exp(-np.abs(self.turn_rate[:, r]) / 3)
-            if r >= 2:
-                steady = np.minimum(1, steady * self.opponent_skill)
+            if r >= 1:  # partner and opponents: their alliance's skill
+                steady = np.minimum(1, steady * np.sqrt(self.ally_skill[:, TEAM[r]]))
             # Which FLOWER (if any) is in front of us.
             to_f = FLOWER_TOP[None] - self.pos[:, r][:, None]
             dist_f = np.linalg.norm(to_f, axis=-1)
