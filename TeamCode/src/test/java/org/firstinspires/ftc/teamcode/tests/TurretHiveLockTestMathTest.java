@@ -60,14 +60,10 @@ public class TurretHiveLockTestMathTest {
     }
 
     @Test
-    public void travelIs270EachWayButNeverPastTheMeasuredLimits() {
+    public void travelIsTheRepoLimitsLessTheTolerance() {
         double tol = RobotConfig.TURRET_LIMIT_TICK_TOLERANCE;
-        assertEquals(Math.max(RobotConfig.MIN_TURRET_TICKS + tol, -270 * PER_DEG), Turret.travelLowTicks(), 1e-6);
-        assertEquals(Math.min(RobotConfig.MAX_TURRET_TICKS - tol, 270 * PER_DEG), Turret.travelHighTicks(), 1e-6);
-        assertTrue(Turret.travelLowTicks() >= -270 * PER_DEG - 1e-6);
-        assertTrue(Turret.travelHighTicks() <= 270 * PER_DEG + 1e-6);
-        assertTrue(Turret.travelLowTicks() >= RobotConfig.MIN_TURRET_TICKS);
-        assertTrue(Turret.travelHighTicks() <= RobotConfig.MAX_TURRET_TICKS);
+        assertEquals(RobotConfig.MIN_TURRET_TICKS + tol, Turret.travelLowTicks(), 1e-9);
+        assertEquals(RobotConfig.MAX_TURRET_TICKS - tol, Turret.travelHighTicks(), 1e-9);
     }
 
     @Test

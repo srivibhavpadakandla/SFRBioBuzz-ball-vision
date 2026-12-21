@@ -7,8 +7,8 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.teamcode.robot.LimelightHiveLock;
 import org.firstinspires.ftc.teamcode.robot.RedHiveTags;
-import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.robot.RobotHardware;
 import org.firstinspires.ftc.teamcode.robot.Turret;
 
@@ -20,24 +20,23 @@ import java.util.List;
  * tag's tx, corrected for the camera's 62.6 degree tilt on the turret, and turns slowly inside the
  * turret's cable-safe travel (Turret.travelLowTicks / travelHighTicks).
  * <p>After start the turret finds its zero with the hall sensor. Then hold A to lock on; let go and it
- * stops. With A held and no red tag for llHoldSeconds it sweeps end to end to find one.
+ * stops. The turret keeps going to the last target while the tags are out of sight; once it has
+ * stopped and still sees no red tag for LimelightHiveLock.holdSeconds it sweeps end to end to find one.
  * <p>First run: hold A with a red tag just right of center. If the turret turns away, set
- * Turret.llDirection to -1 in Panels.
+ * Turret.llDirection to -1 in Panels (LimelightHiveLock.imageFlipped if the camera is upside down).
  * Needs the turret servos, encoder, hall sensor and the Limelight on an AprilTag pipeline.
  */
 @Configurable
 @TeleOp(name = "Turret Limelight Red Hive Lock", group = "Tests")
 public class TurretLimelightHiveLock extends OpMode {
     public static int llPipeline = 0;           // the AprilTag pipeline HiveVision uses
-    public static double llHoldSeconds = 0.5;   // keep going to the last target this long after losing the tags
     public static double llMaxFrameAgeMs = 150; // ignore older frames
-    public static boolean llImageFlipped = false; // true if the Limelight is mounted upside down
 
     private final RobotHardware robot = new RobotHardware();
-    private final ElapsedTime sinceSeen = new ElapsedTime();
+    private final ElapsedTime clock = new ElapsedTime();
     private Turret turret;
+    private LimelightHiveLock lock;
     private double lastFrameTimestamp = Double.NaN;
-    private boolean everSeen = false;
 
     @Override
     public void init() {
@@ -46,6 +45,7 @@ public class TurretLimelightHiveLock extends OpMode {
         robot.limelight.pipelineSwitch(llPipeline);
         robot.limelight.setPollRateHz(100);
         turret = new Turret(robot.turretServo, robot.turretServo2, robot.turretEncoder, robot.turretHallEffect);
+        lock = new LimelightHiveLock(turret);
         telemetry.addLine("Red HIVE lock (tags 30-37). Press start, wait for the zero, then hold A.");
     }
 
@@ -53,7 +53,7 @@ public class TurretLimelightHiveLock extends OpMode {
     public void start() {
         robot.limelight.start();
         turret.restartTimer();
-        sinceSeen.reset();
+        clock.reset();
     }
 
     @Override
@@ -66,34 +66,36 @@ public class TurretLimelightHiveLock extends OpMode {
         }
 
         LLResult result = robot.limelight.getLatestResult();
-        double turn = Double.NaN;
+        List<LLResultTypes.FiducialResult> newTags = null;
         double frameAgeSeconds = 0;
-        String tags = "";
         if (isNewFreshFrame(result)) {
-            List<LLResultTypes.FiducialResult> fiducials = result.getFiducialResults();
-            turn = RedHiveTags.redHiveTurnDegrees(fiducials, Turret.llCameraPitchDegrees, llImageFlipped);
-            tags = RedHiveTags.redTagIds(fiducials);
+            newTags = result.getFiducialResults();
             frameAgeSeconds = (result.getCaptureLatency() + result.getTargetingLatency()
                     + result.getStaleness()) / 1000.0;
         }
-        if (!Double.isNaN(turn)) {
-            sinceSeen.reset();
-            everSeen = true;
-        }
+        String tags = RedHiveTags.redTagIds(newTags);
 
         String status;
         if (!gamepad1.a) {
             turret.stopTurret();
-            turret.clearLimelightTarget();
+            lock.reset();
             status = "hold A to lock on";
-        } else if (!Double.isNaN(turn) || (everSeen && sinceSeen.seconds() < llHoldSeconds)) {
-            boolean locked = turret.aimWithLimelight(turn, frameAgeSeconds);
-            status = turret.limelightTargetOutOfReach() ? "red hive is past the cable limit: waiting at the end"
-                    : locked ? "LOCKED" : "turning";
         } else {
-            turret.searchForTarget();
-            status = "no red hive tag: searching";
+            switch (lock.update(newTags, frameAgeSeconds, clock.seconds())) {
+                case LOCKED:
+                    status = "LOCKED";
+                    break;
+                case OUT_OF_REACH:
+                    status = "red hive is past the cable limit: waiting at the end";
+                    break;
+                case SEARCHING:
+                    status = "no red hive tag: searching";
+                    break;
+                default:
+                    status = "turning";
+            }
         }
+        double turn = lock.getLastTurnDegrees();
 
         double tpd = Turret.ticksPerDegree();
         telemetry.addData("status", status);

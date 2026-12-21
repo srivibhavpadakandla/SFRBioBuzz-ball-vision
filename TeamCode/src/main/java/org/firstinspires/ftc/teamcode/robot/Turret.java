@@ -6,6 +6,8 @@ import com.qualcomm.robotcore.hardware.TouchSensor;
 import com.qualcomm.robotcore.robot.Robot;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
+
+import java.util.function.DoubleSupplier;
 @Configurable
 public class Turret {
     private final CRServo turretServo;
@@ -431,11 +433,9 @@ public class Turret {
     }
 
     // ---------------- Limelight lock-on ----------------
-    // Slow on purpose. A cable runs to the top, so the turret may turn llTravelEachWayDegrees each way
-    // from llTravelCenterDegrees (0 = the hall-sensor zero), and never past RobotConfig's measured
-    // MIN/MAX_TURRET_TICKS: the travel is whichever is tighter. Nothing here drives it outside that.
-    public static double llTravelEachWayDegrees = 270;
-    public static double llTravelCenterDegrees = 0;
+    // Slow on purpose. A cable runs to the top, so the turret only turns between RobotConfig's measured
+    // MIN_TURRET_TICKS and MAX_TURRET_TICKS (less TURRET_LIMIT_TICK_TOLERANCE). Nothing here drives it
+    // outside that.
     public static double llKP = 0.004;          // power per degree off
     public static double llKS = 0.07;           // enough to get it moving (the AIMING kS is 0.085)
     public static double llMaxPower = 0.15;
@@ -455,13 +455,11 @@ public class Turret {
     }
 
     public static double travelLowTicks() {
-        return Math.max(RobotConfig.MIN_TURRET_TICKS + RobotConfig.TURRET_LIMIT_TICK_TOLERANCE,
-                (llTravelCenterDegrees - llTravelEachWayDegrees) * ticksPerDegree());
+        return RobotConfig.MIN_TURRET_TICKS + RobotConfig.TURRET_LIMIT_TICK_TOLERANCE;
     }
 
     public static double travelHighTicks() {
-        return Math.min(RobotConfig.MAX_TURRET_TICKS - RobotConfig.TURRET_LIMIT_TICK_TOLERANCE,
-                (llTravelCenterDegrees + llTravelEachWayDegrees) * ticksPerDegree());
+        return RobotConfig.MAX_TURRET_TICKS - RobotConfig.TURRET_LIMIT_TICK_TOLERANCE;
     }
 
     /**
@@ -580,14 +578,22 @@ public class Turret {
         return llTargetTicks;
     }
 
+    /** True while the Limelight aim has stopped inside its deadband (or is waiting at an end). */
+    public boolean isLimelightSettled() {
+        return llLocked;
+    }
+
     private void readPosition() {
         rawPos = getEncoderTicks();
         currPos = rawPos - zeroOffset;
         positionHistory.record(nowSeconds(), currPos);
     }
 
+    /** Seconds on a steady clock; package-private so a simulation can run its own time. */
+    static DoubleSupplier clockSeconds = () -> System.nanoTime() / 1e9;
+
     private static double nowSeconds() {
-        return System.nanoTime() / 1e9;
+        return clockSeconds.getAsDouble();
     }
 
     private void setTravelSafePower(double power) {
