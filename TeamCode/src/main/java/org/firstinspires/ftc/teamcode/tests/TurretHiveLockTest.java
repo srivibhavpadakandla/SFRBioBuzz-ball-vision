@@ -15,7 +15,7 @@ import org.firstinspires.ftc.teamcode.robot.Turret;
 /**
  * Turret only, aimed by odometry: the Pinpoint says where the robot is, so the turret turns, slowly, to
  * face our HIVE. No camera. The drive motors are never powered: push the robot around by hand and the
- * turret should keep pointing at the hive. Stays inside the turret's 270 degree travel.
+ * turret should keep pointing at the hive. Stays inside the turret's cable-safe travel (Turret.travelLowTicks to travelHighTicks).
  * <p>The robot must start where the teleop starts (or carry its position over from an auto), or the
  * odometry, and so the aim, is wrong.
  * <p>In init: X blue, B red. After start the turret finds its zero with the hall sensor. Then hold A to
@@ -73,7 +73,7 @@ public class TurretHiveLockTest extends OpMode {
         String status;
         if (gamepad1.a) {
             boolean locked = turret.aimAtTicks(target);
-            status = !Turret.isReachable(target) ? "hive is outside the 270 deg travel: waiting at the end" : locked ? "LOCKED" : "turning";
+            status = !Turret.isReachable(target) ? "hive is past the cable limit: waiting at the end" : locked ? "LOCKED" : "turning";
         } else {
             turret.stopTurret();
             status = "hold A to lock on";

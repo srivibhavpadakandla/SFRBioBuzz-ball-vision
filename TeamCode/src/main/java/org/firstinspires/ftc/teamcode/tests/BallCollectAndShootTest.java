@@ -23,7 +23,7 @@ import org.firstinspires.ftc.teamcode.robot.Turret;
  * counting the balls inside with the storage beam breaks. Once it has FULL balls, or has some and sees no
  * more pollen in a full turn, it drives on a Bass route to the nearer of our two close shooting spots and
  * shoots until empty, then goes back to collecting. Let go of A and all of that stops.
- * The turret aims at our hive from the odometry the whole time, inside its 270 degree travel. The flywheel
+ * The turret aims at our hive from the odometry the whole time, inside its cable-safe travel. The flywheel
  * speed is the team's own (ShooterConfig, from how far the hive is). Both come from where Pedro says the
  * robot is, so the robot has to start where the teleop starts, or carry its position over from an auto.
  * If the flywheel or turret is not ready within a few seconds it stops trying until A is let go.
@@ -162,7 +162,7 @@ public class BallCollectAndShootTest extends ElementVisionTest {
     }
 
     /**
-     * Turret aimed at our hive from the odometry, slowly and inside its 270 degree travel (Turret.aimAtTicks),
+     * Turret aimed at our hive from the odometry, slowly and inside its cable-safe travel (Turret.aimAtTicks),
      * the whole time, so it is ready when the robot reaches the shooting spot.
      */
     private void aimTurret(Pose here) {

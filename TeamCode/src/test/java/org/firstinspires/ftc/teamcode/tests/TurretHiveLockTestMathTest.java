@@ -23,10 +23,10 @@ public class TurretHiveLockTestMathTest {
     @Test
     public void hiveToTheRightTurnsTheTurretRight() {
         Turret.llDirection = 1;
-        assertEquals(1000 - 10 * PER_DEG, Turret.limelightTargetTicks(10, 1000, true), 1e-6);
-        assertEquals(-10 * PER_DEG, Turret.limelightTargetTicks(10, 1000, false), 1e-6);
+        assertEquals(1000 - 10 * PER_DEG, Turret.limelightTargetTicks(10, 1000), 1e-6);
+        assertEquals(1000 + 10 * PER_DEG, Turret.limelightTargetTicks(-10, 1000), 1e-6);
         Turret.llDirection = -1;
-        assertEquals(1000 + 10 * PER_DEG, Turret.limelightTargetTicks(10, 1000, true), 1e-6);
+        assertEquals(1000 + 10 * PER_DEG, Turret.limelightTargetTicks(10, 1000), 1e-6);
         Turret.llDirection = 1;
     }
 
@@ -45,15 +45,38 @@ public class TurretHiveLockTestMathTest {
     @Test
     public void targetsOutsideTheTravelGoToTheNearestEnd() {
         double low = 0, high = 270 * PER_DEG;
-        assertEquals(100 * PER_DEG, Turret.reachableTicks(100 * PER_DEG, low, high), 1e-6);
-        assertEquals(270 * PER_DEG, Turret.reachableTicks(300 * PER_DEG, low, high), 1e-6);
-        assertEquals(0, Turret.reachableTicks(-40 * PER_DEG, low, high), 1e-6);
-        assertEquals(260 * PER_DEG, Turret.reachableTicks(-100 * PER_DEG, low, high), 1e-6);
+        assertEquals(100 * PER_DEG, Turret.reachableTicks(100 * PER_DEG, 0, low, high), 1e-6);
+        assertEquals(270 * PER_DEG, Turret.reachableTicks(300 * PER_DEG, 0, low, high), 1e-6);
+        assertEquals(0, Turret.reachableTicks(-40 * PER_DEG, 0, low, high), 1e-6);
+        assertEquals(260 * PER_DEG, Turret.reachableTicks(-100 * PER_DEG, 0, low, high), 1e-6);
     }
 
     @Test
-    public void travelIs270Degrees() {
-        assertEquals(270, (Turret.travelHighTicks() - Turret.travelLowTicks()) / PER_DEG, 1e-6);
+    public void withTwoWaysToPointItPicksTheOneNearestTheTurret() {
+        double low = -270 * PER_DEG, high = 270 * PER_DEG;
+        // 100 deg and -260 deg are the same direction; both are inside +-270
+        assertEquals(100 * PER_DEG, Turret.reachableTicks(100 * PER_DEG, 50 * PER_DEG, low, high), 1e-6);
+        assertEquals(-260 * PER_DEG, Turret.reachableTicks(100 * PER_DEG, -200 * PER_DEG, low, high), 1e-6);
+    }
+
+    @Test
+    public void travelIs270EachWayButNeverPastTheMeasuredLimits() {
+        double tol = RobotConfig.TURRET_LIMIT_TICK_TOLERANCE;
+        assertEquals(Math.max(RobotConfig.MIN_TURRET_TICKS + tol, -270 * PER_DEG), Turret.travelLowTicks(), 1e-6);
+        assertEquals(Math.min(RobotConfig.MAX_TURRET_TICKS - tol, 270 * PER_DEG), Turret.travelHighTicks(), 1e-6);
+        assertTrue(Turret.travelLowTicks() >= -270 * PER_DEG - 1e-6);
+        assertTrue(Turret.travelHighTicks() <= 270 * PER_DEG + 1e-6);
+        assertTrue(Turret.travelLowTicks() >= RobotConfig.MIN_TURRET_TICKS);
+        assertTrue(Turret.travelHighTicks() <= RobotConfig.MAX_TURRET_TICKS);
+    }
+
+    @Test
+    public void reachableMeansSomeWholeTurnOfItIsInsideTheTravel() {
+        assertTrue(Turret.isReachable(0));
+        assertTrue(Turret.isReachable(Turret.travelHighTicks()));
+        double gapMiddle = (Turret.travelHighTicks() + Turret.travelLowTicks() + RobotConfig.TURRET_TICKS_PER_REV) / 2;
+        boolean travelCoversAFullTurn = Turret.travelHighTicks() - Turret.travelLowTicks() >= RobotConfig.TURRET_TICKS_PER_REV;
+        assertEquals(travelCoversAFullTurn, Turret.isReachable(gapMiddle));
     }
 
     @Test

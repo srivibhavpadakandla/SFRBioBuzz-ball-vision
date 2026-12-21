@@ -431,17 +431,21 @@ public class Turret {
     }
 
     // ---------------- Limelight lock-on ----------------
-    // Slow on purpose. The turret only turns about llTravelDegrees, starting at RobotConfig's low limit;
-    // these methods never drive it outside that window.
-    public static double llTravelDegrees = 270;
+    // Slow on purpose. A cable runs to the top, so the turret may turn llTravelEachWayDegrees each way
+    // from llTravelCenterDegrees (0 = the hall-sensor zero), and never past RobotConfig's measured
+    // MIN/MAX_TURRET_TICKS: the travel is whichever is tighter. Nothing here drives it outside that.
+    public static double llTravelEachWayDegrees = 270;
+    public static double llTravelCenterDegrees = 0;
     public static double llKP = 0.004;          // power per degree off
     public static double llKS = 0.07;           // enough to get it moving (the AIMING kS is 0.085)
     public static double llMaxPower = 0.15;
     public static double llLockedDegrees = 1.5; // stop inside this...
     public static double llUnlockDegrees = 3.0; // ...and only start again past this, so it doesn't jiggle
     public static double llSearchPower = 0.1;
-    public static double llCameraYawDegrees = 0; // Limelight on the chassis: how far left of the turret's zero it points
+    public static double llCameraPitchDegrees = 62.6; // CAD: the Limelight on the turret looks this far up
+    public static double llAimOffsetDegrees = 0;      // trim, right positive, if shots land to one side
     public static int llDirection = 1;           // flip to -1 if the turret turns away from the tag
+    private final PositionHistory positionHistory = new PositionHistory();
     private double llTargetTicks = Double.NaN;
     private boolean llLocked = false;
     private int llSearchDirection = 1;
@@ -451,46 +455,46 @@ public class Turret {
     }
 
     public static double travelLowTicks() {
-        return RobotConfig.MIN_TURRET_TICKS + RobotConfig.TURRET_LIMIT_TICK_TOLERANCE;
+        return Math.max(RobotConfig.MIN_TURRET_TICKS + RobotConfig.TURRET_LIMIT_TICK_TOLERANCE,
+                (llTravelCenterDegrees - llTravelEachWayDegrees) * ticksPerDegree());
     }
 
     public static double travelHighTicks() {
-        return travelLowTicks() + llTravelDegrees * ticksPerDegree();
+        return Math.min(RobotConfig.MAX_TURRET_TICKS - RobotConfig.TURRET_LIMIT_TICK_TOLERANCE,
+                (llTravelCenterDegrees + llTravelEachWayDegrees) * ticksPerDegree());
     }
 
     /**
-     * Where the turret should be, in ticks, for a Limelight tx (degrees, right is positive) taken when
-     * the turret was at turretTicks. On the turret the camera turns with it, so the angle is added to
-     * where it is; on the chassis tx is measured from the camera's fixed direction.
+     * Where the turret should be, in ticks, when the camera on it saw the hive turnDegrees to the right
+     * (RedHiveTags.turnDegrees) while the turret was at turretTicks. Ticks grow turning left.
      */
-    public static double limelightTargetTicks(double tx, double turretTicks, boolean cameraOnTurret) {
-        double leftDegrees = -tx * llDirection;
-        if (cameraOnTurret) {
-            return turretTicks + leftDegrees * ticksPerDegree();
-        }
-        return (leftDegrees + llCameraYawDegrees) * ticksPerDegree();
+    public static double limelightTargetTicks(double turnDegrees, double turretTicks) {
+        double leftDegrees = -(turnDegrees + llAimOffsetDegrees) * llDirection;
+        return turretTicks + leftDegrees * ticksPerDegree();
     }
 
-    /** The same direction inside the travel (a full turn either way), or the nearest end. */
-    public static double reachableTicks(double target, double low, double high) {
-        for (double t : new double[] {target, target - RobotConfig.TURRET_TICKS_PER_REV,
-                target + RobotConfig.TURRET_TICKS_PER_REV}) {
-            if (t >= low && t <= high) {
-                return t;
+    /**
+     * The same direction (this position or whole turns either way) that is inside the travel and
+     * nearest to where the turret is now; if none is inside, the nearest end.
+     */
+    public static double reachableTicks(double target, double here, double low, double high) {
+        double rev = RobotConfig.TURRET_TICKS_PER_REV;
+        double best = Double.NaN;
+        for (int k = -2; k <= 2; k++) {
+            double t = target + k * rev;
+            if (t >= low && t <= high && (Double.isNaN(best) || Math.abs(t - here) < Math.abs(best - here))) {
+                best = t;
             }
         }
-        return Range.clip(target, low, high);
+        return Double.isNaN(best) ? Range.clip(target, low, high) : best;
     }
 
-    /** True if the turret can point this way (this position or a full turn either way) inside its travel. */
+    /** True if the turret can point this way (this position or whole turns either way) inside its travel. */
     public static boolean isReachable(double targetTicks) {
-        for (double t : new double[] {targetTicks, targetTicks - RobotConfig.TURRET_TICKS_PER_REV,
-                targetTicks + RobotConfig.TURRET_TICKS_PER_REV}) {
-            if (t >= travelLowTicks() && t <= travelHighTicks()) {
-                return true;
-            }
-        }
-        return false;
+        double low = travelLowTicks();
+        double high = travelHighTicks();
+        double aim = reachableTicks(targetTicks, low, low, high);
+        return Math.abs(Math.IEEEremainder(aim - targetTicks, RobotConfig.TURRET_TICKS_PER_REV)) < 1e-6;
     }
 
     /** Slow power for an error in degrees; 0 inside the deadband. */
@@ -503,19 +507,29 @@ public class Turret {
     }
 
     /**
-     * Aim at the hive from a Limelight reading. Pass the tx of a NEW frame, or NaN when there is no new
-     * frame: the turret keeps going to the last target. Returns true while locked on.
+     * Aim at the hive from a Limelight frame. turnDegrees is RedHiveTags.redHiveTurnDegrees of a NEW
+     * frame, or NaN when there is no new frame (the turret keeps going to the last target).
+     * frameAgeSeconds is how old the picture is (capture + targeting latency + staleness): the turn is
+     * added to where the turret was when the picture was taken. Returns true while locked on.
      */
-    public boolean aimWithLimelight(double tx, boolean cameraOnTurret) {
+    public boolean aimWithLimelight(double turnDegrees, double frameAgeSeconds) {
         readPosition();
-        if (!Double.isNaN(tx)) {
-            llTargetTicks = limelightTargetTicks(tx, currPos, cameraOnTurret);
+        if (!Double.isNaN(turnDegrees)) {
+            double then = positionHistory.at(nowSeconds() - Math.max(0, frameAgeSeconds));
+            llTargetTicks = limelightTargetTicks(turnDegrees, Double.isNaN(then) ? currPos : then);
         }
         if (Double.isNaN(llTargetTicks)) {
+            llLocked = false;
             setServosPower(0.0);
             return false;
         }
         return aimAtTicks(llTargetTicks);
+    }
+
+    /** Forget the last Limelight target (e.g. the driver let go). */
+    public void clearLimelightTarget() {
+        llTargetTicks = Double.NaN;
+        llLocked = false;
     }
 
     /**
@@ -531,30 +545,23 @@ public class Turret {
     /** Turn slowly to a turret position, kept inside the travel. Returns true when there. */
     public boolean aimAtTicks(double targetTicks) {
         readPosition();
-        double aim = reachableTicks(targetTicks, travelLowTicks(), travelHighTicks());
+        double aim = reachableTicks(targetTicks, currPos, travelLowTicks(), travelHighTicks());
         double power = limelightPower((aim - currPos) / ticksPerDegree(), llLocked);
         llLocked = power == 0;
         setTravelSafePower(power);
-        return llLocked;
+        return llLocked && isReachable(targetTicks);
     }
 
     /** True if the last Limelight target is outside the travel, so the turret is waiting at an end. */
     public boolean limelightTargetOutOfReach() {
-        if (Double.isNaN(llTargetTicks)) {
-            return false;
-        }
-        double aim = reachableTicks(llTargetTicks, travelLowTicks(), travelHighTicks());
-        double off = Math.abs(aim - llTargetTicks);
-        return off > RobotConfig.TURRET_LIMIT_TICK_TOLERANCE
-                && Math.abs(off - RobotConfig.TURRET_TICKS_PER_REV) > RobotConfig.TURRET_LIMIT_TICK_TOLERANCE;
+        return !Double.isNaN(llTargetTicks) && !isReachable(llTargetTicks);
     }
 
     /** No tag seen: sweep slowly from end to end of the travel to find one. */
     public void searchForTarget() {
         readPosition();
         llSearchDirection = sweepDirection(currPos, travelLowTicks(), travelHighTicks(), llSearchDirection);
-        llLocked = false;
-        llTargetTicks = Double.NaN;
+        clearLimelightTarget();
         setTravelSafePower(llSearchPower * llSearchDirection);
     }
 
@@ -576,6 +583,11 @@ public class Turret {
     private void readPosition() {
         rawPos = getEncoderTicks();
         currPos = rawPos - zeroOffset;
+        positionHistory.record(nowSeconds(), currPos);
+    }
+
+    private static double nowSeconds() {
+        return System.nanoTime() / 1e9;
     }
 
     private void setTravelSafePower(double power) {
