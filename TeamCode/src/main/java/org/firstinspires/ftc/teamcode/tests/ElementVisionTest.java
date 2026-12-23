@@ -14,58 +14,57 @@ import org.firstinspires.ftc.teamcode.robot.DataStorage;
 import org.firstinspires.ftc.teamcode.robot.Drivetrain;
 import org.firstinspires.ftc.teamcode.robot.ElementVision;
 import org.firstinspires.ftc.teamcode.robot.FieldObstacles;
-
-import bass.BassPlanner;
 import org.firstinspires.ftc.teamcode.robot.Intake;
+import org.firstinspires.ftc.teamcode.robot.PoseHistory;
 import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 import org.firstinspires.ftc.teamcode.robot.RobotHardware;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /**
- * Shows the nearest ball's angle and distance, from init on. After start, hold A: the robot turns on the
- * spot until the camera sees a ball, then Pedro drives to it. Once the ball has gone into the
- * intake it turns again to find the next. Only pollen is picked (our robot can't take in nectar), and a
- * pollen ball with nectar in the way is skipped. Let go of A, or move
- * a stick, to take over. Everything is slow on purpose.
- * The intake runs while Pedro drives to a ball and while a ball is close, then stays on for a moment,
- * because a ball about to be picked up is under the camera and out of its view. The flower ramp stays up.
- * Driving to a ball follows a route from Bass around the hives, flowers, walls and any nectar in view, so
+ * Hold A: the robot goes from ball to ball. It remembers every ball the camera has seen (KnownBalls), and Pedro
+ * drives it to the one it can have soonest. On the way it corrects its aim with each new picture, and changes to
+ * another ball if that one turns out to be gone. When it knows of no ball it turns on the spot until the camera sees
+ * one. Only pollen is picked (our robot can't take in nectar), and a pollen ball with nectar in the way is skipped:
+ * it remembers nectar too.
+ * Let go of A, or move a stick, to take over. Everything is slow on purpose. From init on, the Driver Station shows
+ * the nearest ball's angle and distance.
+ * The intake runs while Pedro drives and while a ball is close, then stays on for a moment, because a ball about to
+ * be picked up is under the camera and out of its view. The flower ramp stays up.
+ * It drives straight at a ball, because the intake is at the front. If it can't from where it is, as when the ball is
+ * behind a hive's leg, it goes for another; if there is no other all the way round, it goes round to where it can.
+ * With nothing at all to see it drives to another place and looks from there. Too close to a hive, flower or wall to
+ * turn, it first moves to where there is room.
+ * Those longer drives follow a route from Bass around the hives, flowers, walls and nectar, so
  * the robot must start where the teleop starts (or carry its position over from an auto).
  * Nothing on the robot can see another robot. If the robot is meant to be driving or turning and is not
- * moving, something is in the way, so it stops and waits for A to be let go.
+ * moving, something is in the way, so it backs away and goes for another ball. It also leaves a ball that
+ * is still there after it drove over it twice. After MAX_BACK_OFFS bumps in a row it stops until A is let go.
+ * If the camera gives no pictures it stands still and says so.
+ * Press Y any time to save a camera picture for training the ball model.
  * Needs the drive motors, the Pinpoint, the "logitech" webcam, the intake and trigger motors and the
  * flower ramp servos. The team's hardware setup also asks for the pollen gate servo, though nothing here moves it.
  */
 @TeleOp(name = "Element Vision Test", group = "Tests")
 public class ElementVisionTest extends OpMode {
-    // Where things are on the robot, in inches ahead of its centre. The intake is from the CAD. The camera
-    // is the mount the CAD suggests; measure the real one. Both are taken to be on the centre line.
-    static final double CAMERA_FORWARD_INCHES = 10;
-    static final double INTAKE_FORWARD_INCHES = 7.6;
-    static final double DRIVE_PAST_INCHES = 4; // the intake roller goes this far past the ball
-
-    // Pedro's top speed here; flat out is about 72. Pedro's power is in proportion to this, and in the team's
-    // simulator (FTCodeSim, with these Pedro numbers) a limit of 10 was too little power to get the robot
-    // rolling at all.
+    // Pedro's top speed here; flat out is about 72. Pedro's power is in proportion to this, so with a much
+    // lower one the robot may not get rolling at all.
     static final double BALL_SPEED_INCHES_PER_SECOND = 24; // was 16
     private static final double STICK_SCALE = 0.35; // full stick gives this much power
-    private static final double SEARCH_TURN_POWER = 0.35; // turning on the spot to look for a ball (was 0.25)
-    private static final double STEADY_SECONDS = 0.4; // stand still with the ball in view this long before driving
-    private static final double FLICKER_SECONDS = 0.3; // a ball missing for less than this is still there
+    private static final double AIM_INCHES = 1.5; // a ball less far than this from where it seemed to be is not worth a new path
+    private static final double ROOM_TO_TURN_INCHES = 2.5; // by the map: the robot can be an inch or two from where it believes it is
     static final double PICKUP_INCHES = 18; // a ball this close to the camera is about to go under it
     static final double INTAKE_KEEP_ON_SECONDS = 2; // how long the intake stays on after its last reason to run
-    static final double MOVING_INCHES_PER_SECOND = 2; // slower than this counts as standing still
-    static final double BLOCKED_SECONDS = 1; // standing still this long while Pedro drives means blocked
-    private static final double NEARLY_THERE_INCHES = 4; // slowing down at the end of the path is not blocked
-    private static final double TURNING_DEGREES = 3; // a search that turns less than this in that time is blocked
+    private static final double MOVING_INCHES = 2; // in StuckTimer.SECONDS: less while Pedro drives means blocked
+    private static final double NEARLY_THERE_INCHES = 4; // slowing down at the end of the path is not blocked,
+    private static final double CREEPING_INCHES = 0.5; // but less than this is, there and while it turns on the spot
     static final String BLOCKED = "BLOCKED: the robot is not moving (let go of A)";
     // Bumped into something (a hive, a wall, a robot): back away and look again, up to MAX_BACK_OFFS times.
     static final double BACK_OFF_SECONDS = 0.7;
     static final double BACK_OFF_POWER = 0.3;
     static final int MAX_BACK_OFFS = 3;
     static final String BACKING_OFF = "bumped into something: backing away";
+    static final String LOOKING_ELSEWHERE = "nothing here: going to look from another place";
+    static final String NO_PICTURES = "NO CAMERA PICTURES: check the webcam and its cable";
+    private static final double CAMERA_STOPPED_SECONDS = 5; // since the last picture was taken; long, as nobody has timed the model on the robot
 
     protected final PoseFactory poseFactory = PoseFactory.degrees();
     protected final RobotHardware robot = new RobotHardware();
@@ -77,18 +76,23 @@ public class ElementVisionTest extends OpMode {
     // can never get the slow limit saved as the usual one.
     private static Double usualMaxVelocity;
     private double intakeOffSeconds = 0;
-    private double ballSeenSinceSeconds = Double.NaN;
-    private double ballLastSeenSeconds = Double.NEGATIVE_INFINITY;
-    private double searchHeadingRadians = Double.NaN; // the heading at the last loop of this search
-    private double searchTurnedDegrees = 0;
-    private double searchCheckpointDegrees = 0; // how far the search had turned when it last got somewhere
-    private double lastMovingSeconds = 0;
+    protected final PoseHistory poses = new PoseHistory();
+    private final KnownBalls known = new KnownBalls();
+    private final SearchTurn turn = new SearchTurn();
+    private final Lookouts lookouts = new Lookouts();
+    private final StuckTimer stuck = new StuckTimer();
     private boolean blocked = false; // until A is let go
-    private String route = "none yet";
+    private final RouteFinder routes = new RouteFinder();
     private double blockedSinceSeconds = Double.NaN;
     private int backOffs = 0; // in a row, without a drive that got where it was going
     private boolean wasDriving = false;
     private String driveReason = "driving to the ball";
+    private Pose driveEnd;
+    private double[] goingFor; // {x, y} on the field of the ball it is turning or driving to, or null
+    final BallsLeftAlone leftAlone = new BallsLeftAlone();
+    private boolean madeRoom = false; // the last drive was only to get room to turn
+    private boolean yWasDown = false;
+    private int photosSaved = 0;
 
     @Override
     public void init() {
@@ -104,6 +108,7 @@ public class ElementVisionTest extends OpMode {
     @Override
     public void init_loop() {
         vision.update();
+        savePhotoOnY();
         showBall();
     }
 
@@ -123,16 +128,33 @@ public class ElementVisionTest extends OpMode {
         Follower follower = Drivetrain.follower;
         vision.update();
         follower.update();
+        poses.record(System.nanoTime() / 1e9, follower.pose());
+        boolean isNewPicture = known.update(vision, follower.pose(), poses);
         afterFollowerUpdate(follower);
         double now = clock.seconds();
         double axial = applyDeadband(-gamepad1.left_stick_y);
         double lateral = applyDeadband(gamepad1.left_stick_x);
         double yaw = applyDeadband(gamepad1.right_stick_x);
-        boolean driverIsDriving = axial != 0.0 || lateral != 0.0 || yaw != 0.0;
+        boolean driverIsDriving = isDriverDriving();
 
         stopIfTakenOverOrBlocked(follower, driverIsDriving, now);
-        if (wasDriving && !follower.isBusy() && !blocked) {
-            backOffs = 0; // that drive got where it was going
+        boolean gotThere = wasDriving && !follower.isBusy() && !blocked && gamepad1.a && !driverIsDriving;
+        if (gotThere && !madeRoom) {
+            if (goingFor != null || PickupGeometry.isAt(follower.pose(), driveEnd)) {
+                backOffs = 0; // not when Pedro ends a drive that never got there, or it would go on trying for good
+            }
+            leftAlone.robotMoved();
+            if (goingFor != null && PickupGeometry.isTaken(follower.pose(), goingFor)) {
+                leftAlone.droveOver(goingFor, isCountingBalls());
+                droveOverABall();
+            } else if (goingFor != null) {
+                leftAlone.giveUpOn(goingFor);
+                blocked = true; // something kept it just short of the ball
+            }
+            goingFor = null;
+        }
+        if (isNewPicture && follower.isBusy() && goingFor != null) {
+            aimAgain(follower, now);
         }
         wasDriving = follower.isBusy();
         String doing = driveReason;
@@ -142,29 +164,35 @@ public class ElementVisionTest extends OpMode {
             blocked = false;
             backOffs = 0;
             blockedSinceSeconds = Double.NaN;
+            leftAlone.forget();
+            madeRoom = false;
+            stuck.restart(follower.pose(), now);
             drivetrain.simpleDrive(axial * STICK_SCALE, lateral * STICK_SCALE, yaw * STICK_SCALE);
             doing = driverIsDriving ? "driver" : "waiting (hold A to find a ball)";
         } else if (blocked) {
             doing = backAway(follower, now);
-        } else if (!follower.isBusy() && goal != null && !isAt(follower.pose(), goal)) {
-            resetSearch();
-            lastMovingSeconds = now;
-            driveReason = "driving to the shooting spot";
-            follower.follow(routeTo(follower.pose(), goal));
+        } else if (!follower.isBusy() && goal != null && !PickupGeometry.isAt(follower.pose(), goal)) {
+            if (!driveTo(follower, goal, "driving to the shooting spot", now) && !makeRoom(follower, now)) {
+                blocked = true; // backAway takes over next loop
+            }
             doing = driveReason;
-        } else if (!follower.isBusy() && standStillReason() != null) {
+        } else if (!follower.isBusy() && (standStillReason() != null || !hasPictures())) {
             resetSearch();
+            stuck.restart(follower.pose(), now);
             follower.manual(0, 0, 0);
-            doing = standStillReason();
+            doing = standStillReason() != null ? standStillReason() : NO_PICTURES;
         } else if (!follower.isBusy()) {
             doing = lookForBall(follower, now);
         }
         boolean intakeOn = runIntake(follower.isBusy(), now);
+        savePhotoOnY();
 
         showBall();
         telemetry.addData("doing", doing);
         telemetry.addData("intake", intakeOn ? "on" : "off");
-        telemetry.addData("route", route);
+        telemetry.addData("route", routes.last);
+        telemetry.addData("pollen it knows of", known.pollen().size());
+        telemetry.addData("pollen it gave up on for now", leftAlone.count());
         Pose pose = follower.pose();
         telemetry.addData("robot (x, y, heading)", "%.1f, %.1f, %.0f deg", pose.x(), pose.y(), Math.toDegrees(pose.heading()));
     }
@@ -205,24 +233,35 @@ public class ElementVisionTest extends OpMode {
         return null;
     }
 
-    /** True once the current search has turned all the way round without seeing a ball. */
-    protected boolean searchedAllRound() {
-        return searchTurnedDegrees >= 360;
+    /** True once the current search has turned all the way round and it still knows of no ball it can get to from here. */
+    protected boolean searchedAllRound(Pose here) {
+        return turn.isAllRound() && known.best(here, leftAlone, null) == null;
     }
 
-    /** Within 4 inches and 10 degrees. */
-    static boolean isAt(Pose here, Pose goal) {
-        return Math.hypot(here.x() - goal.x(), here.y() - goal.y()) < 4
-                && Math.abs(headingChangeDegrees(here.heading(), goal.heading())) < 10;
+    /** True if the robot can tell whether a ball went in. */
+    protected boolean isCountingBalls() {
+        return false;
     }
 
-    /** Blocked: reverse for a moment and look again; after MAX_BACK_OFFS in a row, stop until A is let go. */
+    /** The robot has just driven its intake over where a ball was. */
+    protected void droveOverABall() {
+    }
+
+    /**
+     * Blocked: get out from beside a hive, flower or wall, or else reverse for a moment, and go on. After MAX_BACK_OFFS in
+     * a row, stop until A is let go.
+     */
     private String backAway(Follower follower, double now) {
         if (backOffs >= MAX_BACK_OFFS) {
             follower.manual(0, 0, 0);
             return BLOCKED;
         }
         if (Double.isNaN(blockedSinceSeconds)) {
+            if (makeRoom(follower, now)) { // reversing could push it along the hive's leg, or into it
+                backOffs++;
+                blocked = false;
+                return driveReason;
+            }
             blockedSinceSeconds = now;
         }
         if (now - blockedSinceSeconds < BACK_OFF_SECONDS) {
@@ -232,9 +271,10 @@ public class ElementVisionTest extends OpMode {
         follower.manual(0, 0, 0);
         backOffs++;
         blocked = false;
+        madeRoom = false;
         blockedSinceSeconds = Double.NaN;
         resetSearch();
-        lastMovingSeconds = now;
+        stuck.restart(follower.pose(), now);
         return "backed away, looking again";
     }
 
@@ -253,96 +293,155 @@ public class ElementVisionTest extends OpMode {
         if (!follower.isBusy()) {
             return;
         }
-        boolean nearlyThere = follower.remainingDistance() < NEARLY_THERE_INCHES;
-        lastMovingSeconds = lastMovingSeconds(lastMovingSeconds, now, follower.velocity().linSpeed(), nearlyThere);
-        if (isBlocked(lastMovingSeconds, now)) {
+        Pose here = follower.pose();
+        boolean nearlyThere = Math.hypot(here.x() - driveEnd.x(), here.y() - driveEnd.y()) < NEARLY_THERE_INCHES;
+        boolean stopped = stuck.isStuck(here, nearlyThere ? CREEPING_INCHES : MOVING_INCHES, now);
+        if (stopped && !PickupGeometry.isAt(here, driveEnd)) { // or it is as good as there: Pedro can wait for the last bit for ever
             blocked = true;
+            if (goingFor != null) {
+                leftAlone.giveUpOn(goingFor);
+            }
         }
-        if (blocked || !gamepad1.a || driverIsDriving) {
+        if (stopped || !gamepad1.a || driverIsDriving) {
             follower.stop();
         }
     }
 
-    /** A is held and Pedro is not driving: go to a ball in view, or turn on the spot to find one. */
+    /** A is held and Pedro is not driving: go to the ball it can have soonest, or turn on the spot to find one. */
     private String lookForBall(Follower follower, double now) {
         Pose here = follower.pose();
-        if (vision.elementDetected()) {
-            ballLastSeenSeconds = now;
-            if (Double.isNaN(ballSeenSinceSeconds)) {
-                ballSeenSinceSeconds = now;
-            }
+        if (!turn.hasStarted()) {
+            stuck.restart(here, now);
         }
-        if (now - ballLastSeenSeconds < FLICKER_SECONDS) {
-            // Stand still first, so the angle and distance are measured from where the robot really is.
-            follower.manual(0, 0, 0);
-            lastMovingSeconds = now; // standing still on purpose is not being blocked
-            if (!vision.elementDetected() || now - ballSeenSinceSeconds < STEADY_SECONDS) {
-                return "ball in view, steadying";
-            }
-            Pose spot = pickupPose(here);
-            resetSearch();
-            lastMovingSeconds = now; // give it time to get going before calling it blocked
-            driveReason = "driving to the ball";
-            follower.follow(routeTo(here, spot));
-            return "driving to the ball";
+        turn.update(here.heading());
+        double[] ball = known.best(here, leftAlone, goingFor);
+        goingFor = ball;
+        if (ball == null) {
+            return turnToSearch(follower, here, now);
         }
-        ballSeenSinceSeconds = Double.NaN;
-        return turnToSearch(follower, here.heading(), now);
+        if (driveToBall(follower, ball, now)) {
+            return driveReason;
+        }
+        double power = Math.signum(PickupGeometry.degreesToTheLeft(here, ball)) * SearchTurn.POWER;
+        return turnOnTheSpot(follower, here, power, "turning to a ball", now);
     }
 
-    /** Keeps turning on the spot until a ball is seen. Stops if the robot is not turning, as when it is against a wall. */
-    private String turnToSearch(Follower follower, double headingRadians, double now) {
-        if (Double.isNaN(searchHeadingRadians)) {
-            lastMovingSeconds = now; // the search starts here
-        } else {
-            searchTurnedDegrees += Math.abs(headingChangeDegrees(searchHeadingRadians, headingRadians));
+    /** Returns false, and doesn't, if the robot has to turn to the ball on the spot first. */
+    private boolean driveToBall(Follower follower, double[] ball, double now) {
+        Path way = routes.overBall(follower.pose(), ball);
+        if (way == null) {
+            return false;
         }
-        searchHeadingRadians = headingRadians;
-        if (searchTurnedDegrees - searchCheckpointDegrees >= TURNING_DEGREES) {
-            searchCheckpointDegrees = searchTurnedDegrees;
-            lastMovingSeconds = now;
+        startDrive(follower, way, way.endPose(), "driving to the ball", now);
+        goingFor = ball;
+        return true;
+    }
+
+    /**
+     * On the way to a ball, with a new picture: goes to where the ball turns out to be, or to one it can have sooner.
+     * If it couldn't take the ball there from this side, it goes on to where the ball seemed to be: that is near enough
+     * for the next picture to be a better one, and often for the intake too.
+     */
+    private void aimAgain(Follower follower, double now) {
+        Pose here = follower.pose();
+        if (Math.hypot(goingFor[0] - here.x(), goingFor[1] - here.y()) < PickupGeometry.RUN_IN_INCHES) {
+            return;
         }
-        if (isBlocked(lastMovingSeconds, now)) {
+        double[] ball = known.bestOnTheWay(here, leftAlone, goingFor);
+        boolean isWhereItSeemed = ball != null && Math.hypot(ball[0] - goingFor[0], ball[1] - goingFor[1]) < AIM_INCHES;
+        if (!isWhereItSeemed && (ball == null || !driveToBall(follower, ball, now) && !BallsLeftAlone.isSame(ball, goingFor))) {
+            follower.stop(); // lookForBall goes on from here
+        }
+    }
+
+    private double pictureAgeSeconds() {
+        return System.nanoTime() / 1e9 - vision.getPictureSeconds();
+    }
+
+    /** False before the first picture, and once the camera has stopped: then it would drive round on old ones. */
+    private boolean hasPictures() {
+        return pictureAgeSeconds() < CAMERA_STOPPED_SECONDS; // not a number before the first
+    }
+
+    /** Sends Pedro to a spot by a route from Bass. Returns false, and doesn't, if there is no clear way from here. */
+    private boolean driveTo(Follower follower, Pose spot, String reason, double now) {
+        Path way = routes.around(drivetrain, follower.pose(), spot, known.nectar());
+        if (way == null) {
+            return false;
+        }
+        startDrive(follower, way, spot, reason, now);
+        return true;
+    }
+
+    /** Moves, without turning, to where there is room to turn. Returns false, and doesn't, if there is room here. */
+    private boolean makeRoom(Follower follower, double now) {
+        Pose here = follower.pose();
+        double[] place = FieldObstacles.roomToTurn(here.x(), here.y());
+        if (madeRoom || Math.hypot(place[0] - here.x(), place[1] - here.y()) < 1) {
+            return false;
+        }
+        Pose spot = poseFactory.of(place[0], place[1], Math.toDegrees(here.heading()));
+        routes.last = "straight, to get room to turn";
+        startDrive(follower, Paths.line(here, spot).constant(here), spot, "too close to something: making room", now);
+        madeRoom = true;
+        return true;
+    }
+
+    /** Drives to where it can get to one of the balls it knows of. Returns false, and doesn't, if there is no such place. */
+    private boolean goRound(Follower follower, double now) {
+        Pose place = leftAlone.placeToTakeOneFrom(follower.pose(), known.pollen(), known.nectar());
+        return place != null && driveTo(follower, place, "going round to a ball", now);
+    }
+
+    /** Drives to another place to look from. Returns false, and doesn't, if there is no way there; the next time it tries another. */
+    private boolean lookElsewhere(Follower follower, double now) {
+        return driveTo(follower, lookouts.next(follower.pose()), LOOKING_ELSEWHERE, now);
+    }
+
+    private void startDrive(Follower follower, Path way, Pose end, String reason, double now) {
+        resetSearch();
+        if (!follower.isBusy() && (driveEnd == null || !PickupGeometry.isAt(end, driveEnd))) {
+            stuck.restart(follower.pose(), now); // time to get going, but only once if it keeps starting the same drive
+        }
+        driveReason = reason;
+        driveEnd = end;
+        madeRoom = false;
+        follower.follow(way);
+    }
+
+    /** Keeps turning on the spot until a ball is seen; after a full turn, goes to look from somewhere else. */
+    private String turnToSearch(Follower follower, Pose here, double now) {
+        if (searchedAllRound(here) && destination(here) == null) { // or loop() sends it there next
+            if (goRound(follower, now) || lookElsewhere(follower, now)) {
+                return driveReason;
+            }
+            resetSearch();
+        }
+        Pose then = poses.at(vision.getNextPictureSeconds());
+        double power = SearchTurn.power(PickupGeometry.headingChangeDegrees(then.heading(), here.heading()));
+        return turnOnTheSpot(follower, here, power, "turning to look for a ball", now);
+    }
+
+    /** More than 0 is to the left. Stops if the robot is not turning, as when something is in the way. */
+    private String turnOnTheSpot(Follower follower, Pose here, double power, String doing, double now) {
+        if (FieldObstacles.roomAround(here.x(), here.y()) < ROOM_TO_TURN_INCHES && makeRoom(follower, now)) {
+            return driveReason; // its corners would hit something
+        }
+        if (Math.abs(power) < SearchTurn.POWER) { // slow on purpose, for the camera
+            stuck.restart(here, now);
+        }
+        if (stuck.isStuck(here, CREEPING_INCHES, now)) {
             blocked = true; // backAway takes over next loop
             follower.manual(0, 0, 0);
             return BACKING_OFF;
         }
-        follower.manual(0, 0, SEARCH_TURN_POWER);
-        return "turning to look for a ball";
-    }
-
-    /**
-     * The way to the pickup spot, worked out by Bass around the hives, flowers and walls and any nectar the
-     * camera can see. If Bass finds no way, a straight line (the nectar check has already made sure no
-     * nectar is on it).
-     */
-    private Path routeTo(Pose here, Pose spot) {
-        List<double[]> nectar = new ArrayList<>();
-        for (double[] n : vision.getNectarSeen()) {
-            nectar.add(ballOnField(here.x(), here.y(), here.heading(), n[0], n[1]));
-        }
-        try {
-            BassPlanner planner = FieldObstacles.planner(nectar);
-            Path planned = drivetrain.bassToPath(here, spot, planner);
-            // A ball close to a hive or wall puts the pickup spot inside Bass's keep-out zone; then its route
-            // stops short or starts elsewhere, so only a route from here all the way to the spot is used.
-            if (planned != null && FieldObstacles.routeJoins(planner.getResultList(), here.x(), here.y(), spot.x(), spot.y())) {
-                route = "Bass, around the field and " + nectar.size() + " nectar";
-                return planned.linear(here, spot);
-            }
-            route = "straight (no Bass route all the way to the ball)";
-        } catch (RuntimeException e) {
-            route = "straight (Bass failed: " + e.getMessage() + ")";
-        }
-        return Paths.line(here, spot).linear(here, spot);
+        follower.manual(0, 0, power);
+        return doing;
     }
 
     private void resetSearch() {
-        ballSeenSinceSeconds = Double.NaN;
-        ballLastSeenSeconds = Double.NEGATIVE_INFINITY;
-        searchHeadingRadians = Double.NaN;
-        searchTurnedDegrees = 0;
-        searchCheckpointDegrees = 0;
+        goingFor = null;
+        turn.reset();
     }
 
     /** Returns whether the intake is on. */
@@ -354,50 +453,21 @@ public class ElementVisionTest extends OpMode {
         return intakeOn;
     }
 
+    /** Press Y to save what the camera sees, for training the ball model (pull_from_robot.sh copies them). */
+    private void savePhotoOnY() {
+        if (gamepad1.y && !yWasDown && vision.savePhoto()) {
+            photosSaved++;
+        }
+        yWasDown = gamepad1.y;
+        telemetry.addData("photos saved (Y)", photosSaved);
+    }
+
     private void showBall() {
         telemetry.addData("ball", vision.elementDetected() ? vision.getElementColor() : "none");
         telemetry.addData("tx (deg, + is right)", vision.getElementDeltaX());
         telemetry.addData("distance (in)", vision.getElementDistanceInches());
+        telemetry.addData("camera picture is (s) old", "%.2f", pictureAgeSeconds());
         telemetry.addData("nectar seen (steering clear)", vision.getNectarCount());
-    }
-
-    /** Where the robot's centre should end up so that the intake has gone over the ball. */
-    private Pose pickupPose(Pose here) {
-        double[] spot = pickupSpot(here.x(), here.y(), here.heading(), vision.getElementDeltaX(),
-                vision.getElementDistanceInches());
-        return poseFactory.of(spot[0], spot[1], Math.toDegrees(spot[2]));
-    }
-
-    /**
-     * {x, y, heading} for the robot's centre that puts the intake DRIVE_PAST_INCHES beyond the ball, driving
-     * straight at it. The camera gives the angle and distance from itself, not from the robot's centre, and
-     * the distance is how far ahead of the camera the ball is, not how far away along that angle.
-     */
-    static double[] pickupSpot(double x, double y, double headingRadians, double txDegrees, double aheadOfCameraInches) {
-        double[] ball = ballOnField(x, y, headingRadians, txDegrees, aheadOfCameraInches);
-        double ballX = ball[0];
-        double ballY = ball[1];
-        double direction = Math.atan2(ballY - y, ballX - x);
-        double travel = Math.max(0, Math.hypot(ballX - x, ballY - y) - INTAKE_FORWARD_INCHES + DRIVE_PAST_INCHES);
-        return new double[] {x + travel * Math.cos(direction), y + travel * Math.sin(direction), direction};
-    }
-
-    /** {x, y} on the field of a ball the camera sees txDegrees to the right, aheadOfCameraInches ahead of it. */
-    static double[] ballOnField(double x, double y, double headingRadians, double txDegrees, double aheadOfCameraInches) {
-        double ahead = CAMERA_FORWARD_INCHES + aheadOfCameraInches;
-        double toTheRight = aheadOfCameraInches * Math.tan(Math.toRadians(txDegrees));
-        double cos = Math.cos(headingRadians);
-        double sin = Math.sin(headingRadians);
-        return new double[] {x + ahead * cos + toTheRight * sin, y + ahead * sin - toTheRight * cos};
-    }
-
-    /** How far the robot turned between two headings, in degrees from -180 to 180, the short way round. */
-    static double headingChangeDegrees(double fromRadians, double toRadians) {
-        double degrees = Math.toDegrees(toRadians - fromRadians) % 360;
-        if (degrees > 180) {
-            return degrees - 360;
-        }
-        return degrees <= -180 ? degrees + 360 : degrees;
     }
 
     /** True when the camera sees a ball near enough that it is about to go under the camera. */
@@ -410,14 +480,10 @@ public class ElementVisionTest extends OpMode {
         return hasReasonToRun ? nowSeconds + INTAKE_KEEP_ON_SECONDS : currentOffSeconds;
     }
 
-    /** The last time the robot was moving, or was close enough to the end of its path to be slowing down. */
-    static double lastMovingSeconds(double previousSeconds, double nowSeconds, double inchesPerSecond, boolean nearlyThere) {
-        return inchesPerSecond >= MOVING_INCHES_PER_SECOND || nearlyThere ? nowSeconds : previousSeconds;
-    }
-
-    /** True when Pedro has been driving for a while and the robot has not moved. */
-    static boolean isBlocked(double lastMovingSeconds, double nowSeconds) {
-        return nowSeconds - lastMovingSeconds > BLOCKED_SECONDS;
+    /** A moved stick takes over, also with A held. */
+    protected boolean isDriverDriving() {
+        return applyDeadband(gamepad1.left_stick_x) != 0.0 || applyDeadband(gamepad1.left_stick_y) != 0.0
+                || applyDeadband(gamepad1.right_stick_x) != 0.0;
     }
 
     private static double applyDeadband(double value) {

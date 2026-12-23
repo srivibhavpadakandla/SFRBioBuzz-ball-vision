@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.tests;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.when;
 
 import com.pedropathing.math.Pose;
 
@@ -13,10 +14,11 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.util.Collections;
+
 /** Runs Element Vision Test in the simulator. It starts at (72, 72) facing up the field (+y). */
 public class BallPickupSimulationTest {
     private static final String WAITING = "waiting (hold A to find a ball)";
-    private static final String BLOCKED = ElementVisionTest.BLOCKED;
 
     private final PickupSimulation sim = new PickupSimulation();
     private ElementVisionTest opMode;
@@ -44,7 +46,7 @@ public class BallPickupSimulationTest {
         assertTrue("the intake was running when it did", sim.collectedWithIntakeOn);
         double turnedBefore = sim.turnedDegrees;
         assertTrue("with the ball taken in it turns to look for the next",
-                sim.runUntil(() -> sim.turnedDegrees > turnedBefore + 360, 20));
+                sim.runUntil(() -> sim.turnedDegrees > turnedBefore + 300, 20));
         assertEquals("turning to look for a ball", sim.shown("doing"));
         assertEquals("the intake is off again", 0, sim.intakePower(), 0);
     }
@@ -70,12 +72,62 @@ public class BallPickupSimulationTest {
     }
 
     @Test
-    public void keepsTurningToLookWhenThereIsNoBall() throws InterruptedException {
+    public void drivesOnToANearBallThatIsNotInViewAnyMore() throws InterruptedException {
+        start(72, 72);
+        theCameraSees(0, 7);
+        sim.gamepad.a = true;
+        sim.run(0.05);
+        theCameraSeesNothing(); // the camera's view may begin a little farther than we think
+
+        assertTrue(sim.runUntil(() -> sim.pose().y() > 72 + 10, 3));
+    }
+
+    @Test
+    public void stopsForAFarBallThatIsNotInViewAnyMore() throws InterruptedException {
+        start(72, 72);
+        theCameraSees(0, 30);
+        sim.gamepad.a = true;
+        sim.run(0.05);
+        theCameraSeesNothing();
+
+        assertFalse(sim.runUntil(() -> sim.pose().y() > 72 + 5, 3));
+    }
+
+    @Test
+    public void keepsLookingFromOnePlaceAfterAnotherWhenThereIsNoBall() throws InterruptedException {
         start(72, 72);
         sim.gamepad.a = true;
 
-        assertTrue(sim.runUntil(() -> sim.turnedDegrees > 400, 25));
-        assertEquals("turning to look for a ball", sim.shown("doing"));
+        for (int place = 1; place <= 3; place++) {
+            assertTrue("it looks round", sim.runUntil(() -> "turning to look for a ball".equals(sim.shown("doing")), 10));
+            assertTrue("then goes elsewhere", sim.runUntil(() -> ElementVisionTest.LOOKING_ELSEWHERE.equals(sim.shown("doing")), 10));
+        }
+    }
+
+    @Test
+    public void standsStillAndSaysSoWhenTheCameraStops() throws InterruptedException {
+        start(72, 72);
+        sim.gamepad.a = true;
+        sim.run(1);
+
+        sim.cameraIsDead = true;
+
+        assertTrue("it says so", sim.runUntil(() -> ElementVisionTest.NO_PICTURES.equals(sim.shown("doing")), 8));
+        assertStaysPut();
+        sim.cameraIsDead = false;
+        assertTrue("it goes on when the camera does", sim.runUntil(() -> "turning to look for a ball".equals(sim.shown("doing")), 1));
+    }
+
+    @Test
+    public void standsStillUntilTheFirstPicture() throws InterruptedException {
+        sim.cameraIsDead = true;
+        start(72, 72);
+        sim.gamepad.a = true;
+
+        sim.run(0.5);
+
+        assertEquals(ElementVisionTest.NO_PICTURES, sim.shown("doing"));
+        assertStaysPut();
     }
 
     @Test
@@ -120,27 +172,14 @@ public class BallPickupSimulationTest {
     }
 
     @Test
-    public void givesUpWhenAWallIsInTheWay() throws InterruptedException {
-        start(72, 128); // the wall is at 144, and the robot is 16 in long
-        sim.putBallAt(72, 150); // "seen" on the far side of the wall
+    public void leavesABallAloneThatIsSeenBeyondTheWall() throws InterruptedException {
+        start(72, 115);
+        sim.putBallAt(72, 150);
         sim.gamepad.a = true;
 
-        // it backs away and tries again a few times, then gives up
-        assertTrue("it says so", sim.runUntil(() -> BLOCKED.equals(sim.shown("doing")), 40));
-        assertStaysPut();
+        assertTrue("it looks for another", sim.runUntil(() -> sim.turnedDegrees > 300, 25));
 
-        sim.gamepad.a = false;
-        sim.run(0.3);
-        assertEquals(WAITING, sim.shown("doing"));
-    }
-
-    @Test
-    public void backsOutOfACornerAndKeepsLooking() throws InterruptedException {
-        start(135.5, 135.5); // in the corner, where a 16 in square robot has no room to turn
-        sim.gamepad.a = true;
-
-        assertTrue("it backs away", sim.runUntil(() -> ElementVisionTest.BACKING_OFF.equals(sim.shown("doing")), 6));
-        assertTrue("then turns to look again, or gives up after a few tries", sim.runUntil(() -> sim.turnedDegrees > 90 || BLOCKED.equals(sim.shown("doing")), 25));
+        assertEquals("without driving at the wall", 115, sim.pose().y(), 2);
     }
 
     private void start(double x, double y) {
@@ -158,12 +197,20 @@ public class BallPickupSimulationTest {
         sim.start(opMode);
     }
 
+    private void theCameraSees(double tx, double ahead) {
+        when(sim.camera.getPollenSeen()).thenReturn(Collections.singletonList(new double[] {tx, ahead}));
+    }
+
+    private void theCameraSeesNothing() {
+        when(sim.camera.getPollenSeen()).thenReturn(Collections.emptyList());
+    }
+
     private void assertStaysPut() throws InterruptedException {
         sim.run(0.5); // time to come to rest
         Pose before = sim.pose();
         sim.run(1);
         Pose after = sim.pose();
         assertEquals("standing still", 0, Math.hypot(after.x() - before.x(), after.y() - before.y()), 0.3);
-        assertEquals("not turning", 0, ElementVisionTest.headingChangeDegrees(before.heading(), after.heading()), 2);
+        assertEquals("not turning", 0, PickupGeometry.headingChangeDegrees(before.heading(), after.heading()), 2);
     }
 }

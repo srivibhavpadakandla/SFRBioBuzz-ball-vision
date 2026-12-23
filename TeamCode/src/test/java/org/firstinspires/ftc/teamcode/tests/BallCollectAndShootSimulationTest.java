@@ -11,6 +11,7 @@ import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
 
+import org.codeblooded.ftcodesim.hardware.devices.SimMotor;
 import org.codeblooded.ftcodesim.hardware.devices.SimTouchSensor;
 import org.firstinspires.ftc.teamcode.robot.ElementVision;
 import org.firstinspires.ftc.teamcode.robot.RobotConfig;
@@ -35,6 +36,12 @@ public class BallCollectAndShootSimulationTest {
 
     @Before
     public void registerShooterHardware() {
+        sim.hardwareMap.register(RobotConfig.INTAKE_MOTOR, new SimMotor(435, 384.5, sim.hardwareMap.getVoltageSensor()) {
+            @Override
+            public int getCurrentPosition() {
+                return 0; // the turret's encoder is plugged into this port, and here the turret never turns
+            }
+        });
         sim.hardwareMap.register(RobotConfig.TURRET_SERVO_1, mock(CRServo.class));
         sim.hardwareMap.register(RobotConfig.TURRET_SERVO_2, mock(CRServo.class));
         sim.hardwareMap.register(RobotConfig.TURRET_HALL, new SimTouchSensor());
@@ -55,7 +62,7 @@ public class BallCollectAndShootSimulationTest {
 
             @Override
             protected Pose startPose() {
-                return poseFactory.of(100, 100, 0);
+                return poseFactory.of(110, 110, 0);
             }
         };
         sim.start(opMode);
@@ -67,7 +74,7 @@ public class BallCollectAndShootSimulationTest {
     }
 
     @Test
-    public void startsWhereTheTeleopDoesAndBacksAwayWhenTheCornerStopsItTurning() throws InterruptedException {
+    public void startsWhereTheTeleopDoesAndMovesOutOfTheCornerToLook() throws InterruptedException {
         opMode = new BallCollectAndShootTest() {
             @Override
             protected ElementVision openVision() {
@@ -79,7 +86,7 @@ public class BallCollectAndShootSimulationTest {
         assertEquals(133, sim.pose().y(), 0.01);
         sim.gamepad.a = true;
 
-        assertTrue(sim.runUntil(() -> ElementVisionTest.BACKING_OFF.equals(sim.shown("doing")), 6));
+        assertTrue("it looks all the way round", sim.runUntil(() -> sim.turnedDegrees > 355, 15)); // then it goes elsewhere
     }
 
     @Test
@@ -97,7 +104,7 @@ public class BallCollectAndShootSimulationTest {
     @Test
     public void standsStillToShootOnceABallIsInsideAndNeverGetsStuckThere() throws InterruptedException {
         startInTheOpen();
-        sim.putBallAt(100 - 40, 100);
+        sim.putBallAt(110 - 40, 110);
         sim.gamepad.a = true;
         assertTrue("the intake went over the ball", sim.runUntil(() -> sim.collected, 30));
 
@@ -115,7 +122,7 @@ public class BallCollectAndShootSimulationTest {
     @Test
     public void stopsShootingWhenAIsLetGo() throws InterruptedException {
         startInTheOpen();
-        sim.putBallAt(100 - 40, 100);
+        sim.putBallAt(110 - 40, 110);
         sim.gamepad.a = true;
         assertTrue("the intake went over the ball", sim.runUntil(() -> sim.collected, 30));
         ballIsPassingTheQueueBeam = true;
@@ -131,10 +138,11 @@ public class BallCollectAndShootSimulationTest {
     }
 
     private void assertStaysPut() throws InterruptedException {
+        sim.run(1); // it rolls to a stop
         Pose before = sim.pose();
         sim.run(1);
         Pose after = sim.pose();
         assertEquals("standing still", 0, Math.hypot(after.x() - before.x(), after.y() - before.y()), 0.3);
-        assertEquals("not turning", 0, ElementVisionTest.headingChangeDegrees(before.heading(), after.heading()), 2);
+        assertEquals("not turning", 0, PickupGeometry.headingChangeDegrees(before.heading(), after.heading()), 2);
     }
 }

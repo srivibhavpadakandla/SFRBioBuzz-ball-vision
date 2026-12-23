@@ -20,36 +20,45 @@ import org.firstinspires.ftc.teamcode.robot.Turret;
 
 /**
  * Element Vision Test, plus shooting. Hold A: the robot finds pollen and picks it up as in that test,
- * counting the balls inside with the storage beam breaks. Once it has FULL balls, or has some and sees no
- * more pollen in a full turn, it drives on a Bass route to the nearer of our two close shooting spots and
- * shoots until empty, then goes back to collecting. Let go of A and all of that stops.
+ * counting the balls inside with the storage beam breaks. Once it has FULL balls, or has some and after a full
+ * turn knows of no more pollen it can drive straight at, it drives on a Bass route to the nearer of our two close
+ * shooting spots and shoots until empty, then goes back to collecting. Let go of A and all of that stops.
  * The turret aims at our hive from the odometry the whole time, inside its cable-safe travel. The flywheel
  * speed is the team's own (ShooterConfig, from how far the hive is). Both come from where Pedro says the
  * robot is, so the robot has to start where the teleop starts, or carry its position over from an auto.
- * If the flywheel or turret is not ready within a few seconds it stops trying until A is let go.
+ * On the way to the shooting spot the turret already turns to where the hive will be from there.
+ * If the flywheel or turret does not get ready it stops trying until A is let go.
+ * If it drives over DRIVES_TO_FEEL_FULL balls in a row and counts none of them, it takes itself to be full: a
+ * ball that the beam break missed would otherwise keep it collecting for good.
  * Like the teleop, it leaves the pollen gate alone. In init, press X for blue or B for red.
  * Needs everything the competition teleop needs, plus the "logitech" webcam.
  */
 @TeleOp(name = "Ball Collect And Shoot Test", group = "Tests")
 public class BallCollectAndShootTest extends ElementVisionTest {
     static final double EMPTY_AFTER_FEEDING_SECONDS = 2; // the team's auto takes 1.7 to shoot four
-    static final double GIVE_UP_WAITING_SECONDS = 4; // for the flywheel and turret
+    static final double GIVE_UP_WAITING_SECONDS = 4; // for the next ball to go, with a turret that has stopped turning
+    private static final double TURNING_DEGREES = 20; // in that time; a turret that turns less is only shaking
     static final int FULL = 4; // balls; the team's auto shoots four
+    static final int DRIVES_TO_FEEL_FULL = 5; // not fewer: now and then it remembers a ball that is gone
 
     private final DataStorage dataStorage = new DataStorage();
-    private RobotConfig.AllianceColor allianceColor = RobotConfig.AllianceColor.RED;
+    protected RobotConfig.AllianceColor allianceColor = RobotConfig.AllianceColor.RED;
     private Trigger trigger;
     private PollenLauncher launcher;
-    private Turret turret;
+    protected Turret turret;
     private ShooterConfig shooterConfig;
     private Storage storage;
-    private final ElapsedTime feedingTimer = new ElapsedTime();
+    private final ElapsedTime loopTimer = new ElapsedTime();
     private final ElapsedTime waitingTimer = new ElapsedTime();
+    private double feedingSeconds = 0; // in all since the count last changed: it can feed on and off
     private boolean shooting = false;
     private boolean feeding = false;
     private boolean cannotShoot = false; // until A is let go
     private boolean goingToShoot = false; // from full (or no more pollen in sight) until empty
-    private boolean turretOnTarget = false;
+    protected boolean turretOnTarget = false;
+    private double turretWasAtTicks = 0;
+    private int lastCount = 0;
+    private int drivesForNothing = 0; // over a ball, in a row, without the count changing
 
     @Override
     public void init() {
@@ -141,16 +150,29 @@ public class BallCollectAndShootTest extends ElementVisionTest {
     private void updateShooter(Follower follower) {
         shooterConfig.calculateShootingConfig(follower.pose(), drivetrain.getRobotTranslationalVelocity(),
                 drivetrain.getRobotHeading(), drivetrain.getRobotAngularVelocity(), allianceColor);
+        int before = storage.getAmt();
         storage.readBeamBreaks();
+        if (storage.getAmt() > before) {
+            leftAlone.forget(); // one went in
+        }
+        if (storage.getAmt() != lastCount) {
+            lastCount = storage.getAmt();
+            drivesForNothing = 0;
+            feedingSeconds = 0;
+            waitingTimer.reset();
+        }
         launcher.setLauncher();
-        aimTurret(follower.pose());
-
         if (storage.getAmt() == 0) {
             goingToShoot = false;
         }
+        Pose here = follower.pose();
+        Pose spot = shootSpot(here);
+        boolean isAtSpot = PickupGeometry.isAt(here, spot);
+        boolean onTheWay = goingToShoot && !isAtSpot;
+        aimTurret(onTheWay ? spot : here, onTheWay);
+
         cannotShoot = cannotShoot && gamepad1.a;
-        Pose spot = nearestShootSpot(follower.pose(), allianceColor);
-        shooting = !cannotShoot && goingToShoot && isAt(follower.pose(), spot)
+        shooting = !cannotShoot && goingToShoot && isAtSpot && !isDriverDriving()
                 && shouldShoot(gamepad1.a, storage.getAmt(), follower.isBusy());
         feeding = false;
         if (shooting) {
@@ -161,18 +183,32 @@ public class BallCollectAndShootTest extends ElementVisionTest {
         giveUpIfNothingHappens();
     }
 
+    @Override
+    protected boolean isCountingBalls() {
+        return true;
+    }
+
+    @Override
+    protected void droveOverABall() {
+        drivesForNothing++;
+        if (drivesForNothing >= DRIVES_TO_FEEL_FULL) {
+            storage.setAmt(FULL);
+        }
+    }
+
     /**
      * Turret aimed at our hive from the odometry, slowly and inside its cable-safe travel (Turret.aimAtTicks),
-     * the whole time, so it is ready when the robot reaches the shooting spot.
+     * the whole time. Aims as from the pose it is given: the robot's, or on the way there the shooting spot, so
+     * that it is ready when the robot gets there.
      */
-    private void aimTurret(Pose here) {
+    protected void aimTurret(Pose from, boolean onTheWay) {
         if (turret.getTurretState() == Turret.TurretState.LOCALIZING) {
             turret.updateTurret(); // finds its zero with the hall sensor first
             turretOnTarget = false;
             return;
         }
-        double[] toHive = Drivetrain.getPedroDistanceToHive(here, allianceColor);
-        double target = Turret.ticksToward(toHive[0], toHive[1], Math.toDegrees(here.heading()));
+        double[] toHive = Drivetrain.getPedroDistanceToHive(from, allianceColor);
+        double target = Turret.ticksToward(toHive[0], toHive[1], Math.toDegrees(from.heading()));
         turretOnTarget = turret.aimAtTicks(target) && Turret.isReachable(target);
     }
 
@@ -180,10 +216,15 @@ public class BallCollectAndShootTest extends ElementVisionTest {
     @Override
     protected Pose destination(Pose here) {
         int balls = storage.getAmt();
-        if (balls >= FULL || (balls > 0 && searchedAllRound())) {
+        if (balls >= FULL || (balls > 0 && searchedAllRound(here))) {
             goingToShoot = true;
         }
-        return goingToShoot && gamepad1.a && !cannotShoot ? nearestShootSpot(here, allianceColor) : null;
+        return goingToShoot && gamepad1.a && !cannotShoot ? shootSpot(here) : null;
+    }
+
+    /** Where to shoot from: here, the nearer of our two close spots. */
+    protected Pose shootSpot(Pose here) {
+        return nearestShootSpot(here, allianceColor);
     }
 
     /**
@@ -204,13 +245,17 @@ public class BallCollectAndShootTest extends ElementVisionTest {
 
     /** So that a wrong ball count, or a shooter that never gets ready, cannot hold the robot still for good. */
     private void giveUpIfNothingHappens() {
-        if (!feeding) {
-            feedingTimer.reset();
+        double loopSeconds = loopTimer.seconds();
+        loopTimer.reset();
+        if (feeding) {
+            feedingSeconds += loopSeconds;
         }
-        if (!shooting || feeding) {
+        double turned = Math.abs(turret.getCurrPos() - turretWasAtTicks) / Turret.ticksPerDegree();
+        if (!shooting || turned > TURNING_DEGREES) {
             waitingTimer.reset();
+            turretWasAtTicks = turret.getCurrPos();
         }
-        if (isSurelyEmpty(feedingTimer.seconds())) {
+        if (isSurelyEmpty(feedingSeconds)) {
             storage.setAmt(0); // as the team's auto does once it has fed for long enough
         }
         if (hasWaitedTooLong(waitingTimer.seconds())) {
@@ -223,7 +268,7 @@ public class BallCollectAndShootTest extends ElementVisionTest {
         return feedingSeconds > EMPTY_AFTER_FEEDING_SECONDS;
     }
 
-    /** Wanting to shoot for this long without the flywheel and turret both being ready. */
+    /** Wanting to shoot for this long without a ball going out. */
     static boolean hasWaitedTooLong(double waitingSeconds) {
         return waitingSeconds > GIVE_UP_WAITING_SECONDS;
     }

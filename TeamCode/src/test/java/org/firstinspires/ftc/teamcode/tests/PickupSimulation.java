@@ -15,7 +15,6 @@ import org.codeblooded.ftcodesim.ascope.SeasonField;
 import org.codeblooded.ftcodesim.ascope.SourceType;
 import org.codeblooded.ftcodesim.ascope.boundaries.RobotGeometry;
 import org.codeblooded.ftcodesim.hardware.SimHardwareMap;
-import org.codeblooded.ftcodesim.hardware.devices.SimPinpoint;
 import org.codeblooded.ftcodesim.hardware.drivetrain.SimMecanumConfig;
 import org.codeblooded.ftcodesim.hardware.drivetrain.SimulatedMecanum;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
@@ -25,6 +24,7 @@ import org.firstinspires.ftc.teamcode.robot.Drivetrain;
 import org.firstinspires.ftc.teamcode.robot.ElementVision;
 import org.firstinspires.ftc.teamcode.robot.RobotConfig;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
@@ -43,8 +43,9 @@ final class PickupSimulation {
     private static final long TRACE_NANOSECONDS = 250_000_000L;
 
     final SimHardwareMap hardwareMap = new SimHardwareMap();
+    final V1SimPinpoint pinpoint;
     final Gamepad gamepad = new Gamepad();
-    final ElementVision camera = mock(ElementVision.class);
+    final ElementVision camera;
     private final Map<String, String> shown = new HashMap<>();
     private final Telemetry telemetry = mock(Telemetry.class);
     private final boolean tracing = System.getProperty("simTrace") != null;
@@ -53,21 +54,33 @@ final class PickupSimulation {
     private boolean ballSeen;
     private double ballTx;
     private double ballAhead;
+    private double pictureSeconds = Double.NaN; // when it was taken, on the System.nanoTime() clock
+    boolean cameraIsDead; // no new pictures: the last one stays
     private long lastTrace;
     boolean collected;
     boolean collectedWithIntakeOn;
     double turnedDegrees;
 
     PickupSimulation() {
-        SimulatedMecanum drivetrain = new SimulatedMecanum(drivetrainConfig());
-        hardwareMap.register(drivetrain);
-        hardwareMap.register(RobotConfig.PINPOINT, new SimPinpoint(drivetrain));
+        this(new V1SimDrivetrain(drivetrainConfig()), mock(ElementVision.class));
         hardwareMap.register(RobotConfig.LOGITECH, mock(WebcamName.class));
 
         when(camera.elementDetected()).thenAnswer(call -> ballSeen);
         when(camera.getElementDeltaX()).thenAnswer(call -> ballSeen ? ballTx : Double.NaN);
         when(camera.getElementDistanceInches()).thenAnswer(call -> ballSeen ? ballAhead : Double.NaN);
+        when(camera.getPollenSeen()).thenAnswer(call -> ballSeen
+                ? Collections.singletonList(new double[] {ballTx, ballAhead}) : Collections.emptyList());
+        when(camera.getPictureSeconds()).thenAnswer(call -> pictureSeconds);
+        when(camera.getNextPictureSeconds()).thenAnswer(call -> pictureSeconds);
         when(camera.getElementColor()).thenAnswer(call -> ballSeen ? "Yellow" : "None");
+    }
+
+    /** With another drivetrain and camera, as those of the whole field in V1SimWorld. */
+    PickupSimulation(SimulatedMecanum drivetrain, ElementVision camera) {
+        this.camera = camera;
+        hardwareMap.register(drivetrain);
+        pinpoint = new V1SimPinpoint(drivetrain);
+        hardwareMap.register(RobotConfig.PINPOINT, pinpoint);
         doAnswer(call -> {
             shown.put(call.getArgument(0), String.valueOf((Object) call.getArgument(1)));
             return null;
@@ -121,7 +134,7 @@ final class PickupSimulation {
             hardwareMap.update();
             Thread.sleep(LOOP_MILLISECONDS);
             double heading = pose().heading();
-            turnedDegrees += Math.abs(ElementVisionTest.headingChangeDegrees(lastHeading, heading));
+            turnedDegrees += Math.abs(PickupGeometry.headingChangeDegrees(lastHeading, heading));
             lastHeading = heading;
             trace();
         }
@@ -130,24 +143,28 @@ final class PickupSimulation {
 
     /** What a camera on the robot would see of the ball, and whether the intake has reached it. */
     private void lookThroughCamera() {
+        if (cameraIsDead) {
+            return;
+        }
         ballSeen = false;
+        pictureSeconds = System.nanoTime() / 1e9;
         if (ball == null || collected) {
             return;
         }
         Pose pose = pose();
         double cos = Math.cos(pose.heading());
         double sin = Math.sin(pose.heading());
-        double intakeX = pose.x() + ElementVisionTest.INTAKE_FORWARD_INCHES * cos;
-        double intakeY = pose.y() + ElementVisionTest.INTAKE_FORWARD_INCHES * sin;
+        double intakeX = pose.x() + PickupGeometry.INTAKE_FORWARD_INCHES * cos;
+        double intakeY = pose.y() + PickupGeometry.INTAKE_FORWARD_INCHES * sin;
         if (Math.hypot(ball[0] - intakeX, ball[1] - intakeY) < COLLECT_INCHES) {
             collected = true;
             collectedWithIntakeOn = intakePower() > 0;
             return;
         }
-        double fromCameraX = ball[0] - (pose.x() + ElementVisionTest.CAMERA_FORWARD_INCHES * cos);
-        double fromCameraY = ball[1] - (pose.y() + ElementVisionTest.CAMERA_FORWARD_INCHES * sin);
+        double fromCameraX = ball[0] - (pose.x() + PickupGeometry.CAMERA_FORWARD_INCHES * cos);
+        double fromCameraY = ball[1] - (pose.y() + PickupGeometry.CAMERA_FORWARD_INCHES * sin);
         double distance = Math.hypot(fromCameraX, fromCameraY);
-        ballTx = -ElementVisionTest.headingChangeDegrees(pose.heading(), Math.atan2(fromCameraY, fromCameraX));
+        ballTx = -PickupGeometry.headingChangeDegrees(pose.heading(), Math.atan2(fromCameraY, fromCameraX));
         ballAhead = distance * Math.cos(Math.toRadians(ballTx)); // the real camera gives how far ahead
         ballSeen = Math.abs(ballTx) < CAMERA_HALF_VIEW_DEGREES && distance > CAMERA_NEAREST_INCHES
                 && distance < CAMERA_FARTHEST_INCHES;
@@ -166,7 +183,7 @@ final class PickupSimulation {
     }
 
     /** The same robot the team's SimTest describes, driven by the team's own Pedro numbers. */
-    private static SimMecanumConfig drivetrainConfig() {
+    static SimMecanumConfig drivetrainConfig() {
         SimMecanumConfig config = new SimMecanumConfig();
         config.frontLeftMotorName = RobotConfig.FRONT_LEFT_MOTOR_NAME;
         config.frontRightMotorName = RobotConfig.FRONT_RIGHT_MOTOR_NAME;

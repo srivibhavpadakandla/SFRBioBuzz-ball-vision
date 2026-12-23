@@ -30,8 +30,8 @@ import java.util.Map;
 
 //HEY experimental class
 /**
- * Finds the nearest POLLEN with the Logitech webcam and gives its angle and rough distance.
- * A small trained model (assets/ball_model) finds the balls. It runs on the Control Hub.
+ * Finds the POLLEN with the Logitech webcam and gives the nearest one's angle and rough distance; getPollenSeen()
+ * gives those of all there are. A small trained model (assets/ball_model) finds the balls. It runs on the Control Hub.
  */
 public class ElementVision implements VisionProcessor {
     private static final int IMAGE_WIDTH = 640;
@@ -47,11 +47,9 @@ public class ElementVision implements VisionProcessor {
     /** Our intake cannot take NECTAR: only POLLEN is offered as the ball to go after. NECTAR is still boxed. */
     static final boolean POLLEN_ONLY = true;
     static final boolean AVOID_NECTAR = true; // skip pollen with a nectar ball in the way
-    // Half the robot's width plus a ball's radius: a nectar ball closer than this to the straight line to
-    // a pollen ball would be hit on the way.
-    static final double NECTAR_CLEARANCE_INCHES = 11;
-    private volatile int latestNectarCount = 0;
-    private volatile List<double[]> latestNectar = new ArrayList<>(); // {angle, distance} each
+    // A nectar ball closer than this to the straight line to a pollen ball could end up in front of the intake and
+    // keep pollen out. One further aside is only nudged by the robot's corner.
+    static final double NECTAR_CLEARANCE_INCHES = 8;
     private static final int POLLEN = 0;
 
     private final Interpreter model;
@@ -71,13 +69,33 @@ public class ElementVision implements VisionProcessor {
 
     private double focalLengthPixels;
     private double centerX;
-    private volatile double[] latest; // {angle, distance, color, System.nanoTime()} from the camera's thread
+    private volatile Picture latest; // from the camera's thread
 
     private boolean autoFinding = false;
     private boolean targetVisible = false;
     private double elementAngleDegrees = Double.NaN;
     private double elementDistanceInches = Double.NaN;
+    private double pictureSeconds = Double.NaN;
+    private double nextPictureSeconds = Double.NaN;
     private String detectedColor = "None";
+    private List<double[]> pollenSeen = Collections.emptyList();
+    private List<double[]> nectarSeen = Collections.emptyList();
+
+    /** What the model found in one picture, handed over in one piece so that it all belongs together. */
+    private static final class Picture {
+        final List<double[]> pollen; // {angle, distance, color, box index} each
+        final List<double[]> nectar; // {angle, distance} each
+        final double[] nearest; // the pollen to offer as the ball to go after, or null
+        final long takenNanos;
+        final long doneNanos = System.nanoTime();
+
+        Picture(List<double[]> pollen, List<double[]> nectar, long takenNanos) {
+            this.pollen = pollen;
+            this.nectar = nectar;
+            nearest = nearestClear(pollen, AVOID_NECTAR ? nectar : Collections.emptyList());
+            this.takenNanos = takenNanos;
+        }
+    }
 
     public ElementVision(WebcamName logitech) {
         waitForLastClose();
@@ -103,11 +121,16 @@ public class ElementVision implements VisionProcessor {
 
     // Call repeatedly while looking for a ball.
     public void update() {
-        double[] seen = latest;
-        targetVisible = autoFinding && seen != null && (System.nanoTime() - seen[3]) / 1e9 < STALE_SECONDS;
-        elementAngleDegrees = targetVisible ? seen[0] : Double.NaN;
-        elementDistanceInches = targetVisible ? seen[1] : Double.NaN;
-        detectedColor = targetVisible ? COLOR_NAMES[(int) seen[2]] : "None";
+        Picture picture = latest;
+        pollenSeen = picture == null ? Collections.emptyList() : picture.pollen;
+        nectarSeen = picture == null ? Collections.emptyList() : picture.nectar;
+        pictureSeconds = picture == null ? Double.NaN : picture.takenNanos / 1e9;
+        nextPictureSeconds = picture == null ? Double.NaN : picture.doneNanos / 1e9; // it goes straight on
+        double[] nearest = picture == null ? null : picture.nearest;
+        targetVisible = autoFinding && nearest != null && (System.nanoTime() - picture.doneNanos) / 1e9 < STALE_SECONDS;
+        elementAngleDegrees = targetVisible ? nearest[0] : Double.NaN;
+        elementDistanceInches = targetVisible ? nearest[1] : Double.NaN;
+        detectedColor = targetVisible ? COLOR_NAMES[(int) nearest[2]] : "None";
     }
 
     public boolean elementDetected() {
@@ -126,6 +149,38 @@ public class ElementVision implements VisionProcessor {
     /** From the camera to the ball, worked out from how big the ball looks. NaN if there's no ball. */
     public double getElementDistanceInches() {
         return elementDistanceInches;
+    }
+
+    /** All the pollen in the last picture, each {angle, distance} as the two above, also what has nectar in the way. */
+    public List<double[]> getPollenSeen() {
+        return new ArrayList<>(pollenSeen);
+    }
+
+    /**
+     * When the picture all this is from was taken, ball or no ball, in seconds on the System.nanoTime() clock.
+     * The model needs a while for each, so a robot that is turning points somewhere else by now. NaN if there
+     * is none yet.
+     */
+    public double getPictureSeconds() {
+        return pictureSeconds;
+    }
+
+    /** The same for the picture the model is busy with now. */
+    public double getNextPictureSeconds() {
+        return nextPictureSeconds;
+    }
+
+    /**
+     * Saves the camera's next full picture (no boxes drawn) for training, as
+     * /sdcard/VisionPortal-ball-TIME.png. Returns false if the camera is not open.
+     */
+    public boolean savePhoto() {
+        VisionPortal portal = visionPortal;
+        if (portal == null) {
+            return false;
+        }
+        portal.saveNextFrameRaw("ball-" + System.currentTimeMillis());
+        return true;
     }
 
     public void stopAutoFind() {
@@ -191,7 +246,7 @@ public class ElementVision implements VisionProcessor {
                 return seenBoxes;
             }
             try {
-                latest = findNearest(frame, seenBoxes);
+                latest = lookAt(frame, seenBoxes, captureTimeNanos);
             } catch (RuntimeException e) {
                 latest = null; // an error thrown from here would stop the OpMode
                 if (!modelErrorLogged) {
@@ -204,7 +259,7 @@ public class ElementVision implements VisionProcessor {
     }
 
     /** Also fills seenBoxes with every ball's box, the nearest ball's first. */
-    private double[] findNearest(Mat frame, List<float[]> seenBoxes) {
+    private Picture lookAt(Mat frame, List<float[]> seenBoxes, long takenNanos) {
         if (frame.channels() == 4) {
             Imgproc.cvtColor(frame, rgb, Imgproc.COLOR_RGBA2RGB);
         } else {
@@ -216,8 +271,8 @@ public class ElementVision implements VisionProcessor {
         modelInput.put(pixels).rewind();
         model.runForMultipleInputsOutputs(new Object[] {modelInput}, modelOutputs);
 
-        List<double[]> pollen = new ArrayList<>(); // {angle, distance, color, box index}
-        List<double[]> nectar = new ArrayList<>(); // {angle, distance}
+        List<double[]> pollen = new ArrayList<>();
+        List<double[]> nectar = new ArrayList<>();
         for (int i = 0; i < scores[0].length; i++) {
             int color = Math.round(classes[0][i]);
             if (scores[0][i] < MIN_CONFIDENCE || color < 0 || color >= COLOR_NAMES.length) {
@@ -239,16 +294,13 @@ public class ElementVision implements VisionProcessor {
                 pollen.add(new double[] {angle, distance, color, seenBoxes.size() - 1});
             }
         }
-        double[] chosen = AVOID_NECTAR ? nearestClear(pollen, nectar) : nearestClear(pollen, new ArrayList<>());
-        latestNectarCount = nectar.size();
-        latestNectar = nectar;
-        if (chosen == null) {
+        Picture picture = new Picture(pollen, nectar, takenNanos);
+        if (picture.nearest == null) {
             seenBoxes.add(0, new float[4]); // nothing to drive to: no box is pink
-            return null;
+        } else {
+            Collections.swap(seenBoxes, 0, (int) picture.nearest[3]);
         }
-        Collections.swap(seenBoxes, 0, (int) chosen[3]);
-        double[] nearest = new double[] {chosen[0], chosen[1], chosen[2], System.nanoTime()};
-        return nearest;
+        return picture;
     }
 
     /** The nearest pollen with no nectar in the way of driving straight to it, or null. */
@@ -276,7 +328,7 @@ public class ElementVision implements VisionProcessor {
      * True if a nectar ball is in the strip the robot drives through on its way straight to a pollen ball.
      * Angles are degrees right of straight ahead; distances are inches ahead of the camera.
      */
-    static boolean isInTheWay(double pollenAngle, double pollenAhead, double nectarAngle, double nectarAhead) {
+    public static boolean isInTheWay(double pollenAngle, double pollenAhead, double nectarAngle, double nectarAhead) {
         double px = pollenAhead;
         double py = pollenAhead * Math.tan(Math.toRadians(pollenAngle));
         double nx = nectarAhead;
@@ -292,12 +344,12 @@ public class ElementVision implements VisionProcessor {
 
     /** Nectar balls in the last frame, each {degrees right of straight ahead, inches ahead of the camera}. */
     public List<double[]> getNectarSeen() {
-        return new ArrayList<>(latestNectar);
+        return new ArrayList<>(nectarSeen);
     }
 
     /** Nectar balls in the last frame. Our robot can't take them in, so it steers clear. */
     public int getNectarCount() {
-        return latestNectarCount;
+        return nectarSeen.size();
     }
 
     static double angleDegrees(double x, double centerX, double focalLengthPixels) {
@@ -314,7 +366,7 @@ public class ElementVision implements VisionProcessor {
         return diameterInches * focalLengthPixels / sizePixels;
     }
 
-    /** Draws a box on every ball in the camera preview. The one it would drive to is pink, the rest green. */
+    /** Draws a box on every ball in the camera preview. The nearest one with no nectar in the way is pink, the rest green. */
     @Override
     public void onDrawFrame(Canvas canvas, int width, int height, float scale, float density, Object context) {
         if (!(context instanceof List)) {
