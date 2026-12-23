@@ -30,6 +30,8 @@ import org.firstinspires.ftc.teamcode.robot.ShooterConfig;
 import org.firstinspires.ftc.teamcode.robot.Storage;
 import org.firstinspires.ftc.teamcode.robot.Trigger;
 import org.firstinspires.ftc.teamcode.robot.Turret;
+import org.firstinspires.ftc.teamcode.robot.helperClasses.CycleTimer;
+import org.firstinspires.ftc.teamcode.robot.helperClasses.ResultLog;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -61,26 +63,26 @@ public abstract class AutoBase extends OpMode {
     private final PoseFactory redFactory  = PoseFactory.degrees();
     private Configuration configuration = new Configuration(effectiveRadius, new Bounds(new Node2D(0,0), 141.5, 141.5));
     private List<Obstacle> obstacles = new ArrayList<>();
-    private BassPlanner bassPlanner;
+    protected BassPlanner bassPlanner;
 
     private final PoseFactory blueFactory = redFactory.mirrorX(70.75).mirrorY(70.75);
     protected PoseFactory p;
 
     protected Pose start;
-    private Pose preParkFlowerPt;
+    protected Pose preParkFlowerPt;
     private Pose getParkFlowerPt;
-    private Pose preGardenFlowerPt;
+    protected Pose preGardenFlowerPt;
     private Pose getGardenFlowerPt;
-    private Pose preGetGarden;
+    protected Pose preGetGarden;
     private Pose getGarden;
-    private Pose shootGardenSideInside;
+    protected Pose shootGardenSideInside;
     private Pose shootGardenSideOutside;
     private Pose shootNotGardenSideInside;
-    private Pose shootNotGardenSideOutside;
+    protected Pose shootNotGardenSideOutside;
     private Pose parkTop;
-    private Pose parkBottom;
+    protected Pose parkBottom;
 
-    private void initPoses(PoseFactory factory) {
+    void initPoses(PoseFactory factory) {
         preParkFlowerPt           = factory.of(50.234, 116.672, 90);
         getParkFlowerPt           = factory.of(50.288, 125.355, 90);
         preGardenFlowerPt         = factory.of(21.816, 46.369, 180);
@@ -140,10 +142,13 @@ public abstract class AutoBase extends OpMode {
     protected ShooterConfig shooterConfig;
     protected HiveVision hiveVision;
     private Lights lights;
-    private Storage storage;
+    protected Storage storage;
 
     protected boolean intakeWanted = false;
     protected boolean triggerWanted = false;
+    protected String stageHint; // set by an auto that knows its stage better than loop() can work out
+    private boolean shooting = false;
+    private final CycleTimer cycle = new CycleTimer();
     protected RobotConfig.TipState result;
     private final DataStorage dataStorage = new DataStorage();
 
@@ -206,6 +211,7 @@ public abstract class AutoBase extends OpMode {
         final ElapsedTime shootTimer = new ElapsedTime();
         return Command.build()
                 .setStart(() -> {
+                    shooting = true;
                     shootTimer.reset();
                     intakeWanted = false;
                     triggerWanted = false;
@@ -217,6 +223,7 @@ public abstract class AutoBase extends OpMode {
                 })
                 .setDone(() -> shootTimer.milliseconds() >= SHOOT_CYCLE_MS || storage.getAmt() <= 0)
                 .setEnd(endCondition -> {
+                    shooting = false;
                     intakeWanted = false;
                     triggerWanted = false;
                     storage.setAmt(0);
@@ -382,6 +389,9 @@ public abstract class AutoBase extends OpMode {
         storage.readBeamBreaks();
         launcher.setLauncher();
         Scheduler.execute();
+        cycle.update(stageHint != null ? stageHint
+                : CycleTimer.stageFor(shooting, intakeWanted, false, storage.getAmt() > 0), getRuntime());
+        telemetry.addData("cycle", cycle.summary());
         boolean feeding = false;
         if (triggerWanted) {
             feeding = trigger.fire(true, true);
@@ -410,6 +420,9 @@ public abstract class AutoBase extends OpMode {
         intake.retractRamp();
         launcher.stopShooter();
         robot.limelight.stop();
+        ResultLog results = new ResultLog("cycle_" + getClass().getSimpleName());
+        results.add("cycle", cycle.summary());
+        results.close();
     }
 
     public Command getParkFlower() {
@@ -471,6 +484,41 @@ public abstract class AutoBase extends OpMode {
                         toPreGarden()
                     )
                 ).until(() -> storage.getAmt() >= 4 || timerout.seconds() > RETRY_GARDEN_TIME),
+                parallel(
+                    toPreGarden(),
+                    run(() -> intake.retractRamp())
+                ),
+                run(() -> intakeWanted = false)
+        );
+    }
+
+    /** Like getGardenUntilFull(), but it stays while balls keep coming and leaves once none has come for quietSeconds. */
+    public Command getGardenUntilQuiet(double quietSeconds) {
+        ElapsedTime quiet = new ElapsedTime();
+        int[] count = {0};
+        return sequential(
+                run(() -> intakeWanted = true),
+                toPreGarden(),
+                run(() -> intake.lowerRamp()),
+                waitMs(400),
+                toGarden(),
+                run(() -> {
+                    quiet.reset();
+                    count[0] = storage.getAmt();
+                }),
+                Groups.loop(
+                    sequential(
+                        waitMs(350),
+                        toPreGarden(),
+                        toGarden()
+                    )
+                ).until(() -> {
+                    if (storage.getAmt() != count[0]) { // a ball came in, so start waiting again
+                        count[0] = storage.getAmt();
+                        quiet.reset();
+                    }
+                    return storage.getAmt() >= 4 || quiet.seconds() > quietSeconds;
+                }),
                 parallel(
                     toPreGarden(),
                     run(() -> intake.retractRamp())

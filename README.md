@@ -1,3 +1,211 @@
+# Ball vision for SFR BIOBUZZ
+
+This adds version 1 (one op mode that collects balls by sight and shoots them at the hive), a camera-guided autonomous, a driver assist, test OpModes and two simulators to the team's robot code. The FTC SDK's own readme follows at the bottom, unchanged.
+
+**Status: nothing here has run on this year's robot.** Its tests pass, and it has been played in simulators whose physics and timings are partly guesses. The vision autos are named "(untested)" for that reason. It does not build as cloned until one missing file is added (see "Before it can run on the robot"). The ball detector is FTC 8565's trained model, unchanged. On 3,340 pictures from another team's robot camera it found 85% of the pollen, but it has not been checked through our own camera.
+
+## Version 1
+
+`V1 Vision Collect And Shoot` is a TeleOp op mode that uses both cameras. Hold **A** on gamepad 1 and the robot repeats this by itself:
+
+1. The Logitech webcam finds pollen, and the robot drives over it with the intake on.
+2. With 4 balls, or fewer when it finds no more, it drives to the shooting spot on the side of our hive that is tipped up.
+3. The Limelight locks the turret onto our hive's tags, the flywheel speed is set from the distance, and it shoots until empty.
+
+Let go of A or move a stick to take over. In init, press **X** for blue or **B** for red (red is the default). Start it where the teleop starts, or straight after an auto.
+
+To try it without a robot, on a Mac with Android Studio:
+
+```bash
+scripts/v1-sim.sh
+```
+
+That opens a pretend Driver Station and streams the robot to AdvantageScope (File > Connect to Simulator > Default). `scripts/v1-sim.sh record 4` plays two minutes by itself and saves them in `TeamCode/sim-logs`; the number picks where the balls lie. The script works without internet, so the first time on a new computer take `--offline` out of it to let Gradle download what it needs.
+
+Two-minute matches in that simulator, averages:
+
+| Case | Matches | Picked up | Scored |
+|---|---|---|---|
+| Camera sees every ball in view | 24 | 30.6 | 28.6 |
+| Ball positions jump around | 24 | 29.4 | 26.2 |
+| 8 nectar on the floor too | 12 | 25.2 | 22.3 |
+| Slow ball model | 18 | 27.1 | 23.9 |
+
+These are simulated balls, shots and driving with no other robots on the field, so expect less from the real robot.
+
+## What else is in here
+
+- **Vision Auto Red / Blue.** Shoots the preload, empties the garden, collects from the park flower, then chases loose POLLEN it can see, and parks. It watches the clock and always leaves time to shoot and park.
+- **Falls back to Full Auto.** If the webcam is not working when auto starts, the vision auto runs exactly the routine `Full Auto` runs.
+- **Driver assist.** In Comp TeleOp, on gamepad 1, hold **A** to turn toward the nearest ball, or hold **D-pad up** to drive to it with the intake on. Moving a stick takes control back. The team's own buttons work as before.
+- **Test OpModes.** One for each thing that has to work before vision is worth using in a match (see "Testing on the robot").
+- **Browser simulator.** A page that plays whole autos with a copy of the same logic, to try changes without the robot.
+
+## Why a webcam and not the Limelight
+
+The Limelight 3A sits on the turret and points 63° up at the hive, so it cannot see the floor. Ball finding uses a second camera: a Logitech UVC webcam (legal under R707/R708), named `logitech` in the robot configuration, with the model running on the Control Hub. The Limelight keeps doing hive tags only.
+
+## How a ball gets from the camera to the intake
+
+| Step | Class | What it does |
+|---|---|---|
+| 1. See | `BallDetector` | Runs the TensorFlow Lite model on each webcam frame, on the camera's thread. Gives boxes labelled Pollen, RedNectar or BlueNectar. |
+| 2. Locate | `BallLocator` | Turns a box into a spot on the floor, from the camera's measured height and tilt. Pure geometry: it follows the line of sight down to the height of the ball's centre. |
+| 3. Match the pose | `PoseHistory` | The model takes time to run, so each picture is matched with where the robot was when it was taken. |
+| 4. Remember | `BallMap` | Keeps balls on a field map. A ball counts after 3 sightings, and is dropped when collected, when the camera looks at its spot and it is gone, or after 12 s. |
+| 5. Choose | `BallRoute` | Picks which balls to get and in what order, to score the most balls per second including the drive back and the shooting time. |
+| 6. Budget | `AutoBudget` | Says how long the robot can keep collecting and still drive back, shoot and park. |
+| 7. Drive | `VisionAutoBase` | Drives to the ball with the team's Bass planner and Pedro follower, re-plans if the ball moves, retries once, then gives up on it. |
+
+`BallVision` ties steps 1 to 4 together and is the only class the OpModes talk to. If the camera or the model fails it never throws: `getProblem()` says why and no balls are reported.
+
+Balls on the other alliance's half are ignored (`CENTER_LINE_MARGIN`), because of G402.
+
+## The order the vision auto works in
+
+1. Drive to the garden-side shooting spot and shoot the 4 preloaded balls.
+2. **Garden.** The manual stages 4 POLLEN there, so after taking 4 the robot does not go back (`SOURCE_BALLS`).
+3. Shoot that load from the park side, which is beside the next stop.
+4. **Park flower.** Uses the team's own `getParkFlowerUntilFull()`. Shoot again from the park side.
+5. **Garden flower**, only if the clock allows. In the browser simulator it never does.
+6. **Loose balls by sight**, when neither the garden nor a flower is worth the time left.
+7. Park at `parkBottom`.
+
+`FixedSources` holds the garden and flower decisions. `Baseline` holds the team's `Full Auto` routine, shared by `Full Auto` and the fallback.
+
+Why this order: the manual says no POLLEN starts loose on the floor. All 40 are in the robots, the gardens and the flowers. So the camera only matters for balls that bounce out or get knocked loose, and the fixed places come first.
+
+## Vision auto results in the browser simulator
+
+60 to 100 simulated autos each, half red and half blue. The browser simulator still has the field points and drive settings of 13 December, from before the team's newest autos.
+
+| Case | Flowers off | Flowers on |
+|---|---|---|
+| Real match start | 8.0 scored | 12.0 scored |
+| Plus loose balls scattered on our half | 9.2 | 11.9 |
+| Garden already empty | 6.1 | 8.0 |
+| 80% shot accuracy, 85% pickup chance | 5.8 | 8.4 |
+
+With flowers on, the auto ends at about 25 s and parked in every run. A robot with a top speed of 50 in/s instead of 70 still scored 12 and parked by 28.5 s. At 45 in/s it skipped the flower by itself and scored 8.
+
+**What is real in the simulator:** the decision logic (a JavaScript copy of the Java, checked against it by 366 recorded cases), the field poses, the robot's outline from CAD, and the Pedro drive speeds.
+
+**What is a guess:** how long a shot takes, how fast the garden and flowers give balls, the path planner (a stand-in, because Bass is Java and this is a web page), and the camera, which decides by chance whether a ball is seen. It does not run the real model.
+
+## Before it can run on the robot
+
+1. **Add the missing file.** The five tuners in `pedro/procedures` use an `AutoOffsets` class that is not in the repo, so it does not build as cloned. Whoever has `AutoOffsets.java` needs to commit it. The builds and tests here left `pedro/procedures` and `pedro/Tuning.java` out, which `scripts/v1-sim.sh` does by itself.
+2. **Mount the webcam** and name it `logitech`. Suggested from the CAD: 7 in up, 10 in ahead of the robot's centre, tilted 20° down.
+3. **Measure it.** Put the height, forward and left distances in `BallVisionConfig` (`CAMERA_HEIGHT`, `CAMERA_FORWARD`, `CAMERA_LEFT`). Until these are set, ball positions stay off and the vision auto behaves like `Full Auto`.
+4. **Find the tilt.** In `Ball Vision Test`, put one ball 30 in straight ahead and press X. Copy the two numbers it shows into `BallVisionConfig`.
+5. **Set the camera picture** at each venue with the D-pad and bumpers in `Ball Vision Test`.
+
+## Testing on the robot
+
+The idea: a simple auto that works nearly every time comes first, and vision has to beat it to be used in a match. The pass marks are suggestions, not official.
+
+| OpMode | What it measures | Suggested pass mark |
+|---|---|---|
+| Drive Accuracy Test | Drives 48 in out and back. You enter the tape-measured miss; odometry cannot see its own drift. | Within 1 in, 10 runs in a row |
+| Shot Count Test | Shots made and missed from the auto's shooting spot, with battery voltage. | 9 of 10, on a fresh and a used battery |
+| Intake Count Test | Balls you feed against balls the robot counts. | 9 of 10 |
+| Ball Vision Test | What the model sees, and how far off it places a ball from a tape-measured spot. A saves a training photo. | Within 2 in at 2 to 4 ft |
+| Full Auto | The no-camera auto. | 9 of 10 clean |
+| Vision Auto | Against Full Auto, 20 runs each. | A higher average score |
+| Pre-Match Check | Press INIT: PASS or FAIL for battery, odometry, Limelight, webcam with model, and both beam breaks. | All PASS |
+
+The autos and teleop also show and save seconds spent on find, drive, intake, return and shoot (`CycleTimer`), so the slowest stage is visible. Results are saved in `FIRST/results` on the Control Hub, run logs in `FIRST/ballvision`, and photos as `VisionPortal-*.png`. `limelight/training/pull_from_robot.sh` copies all three off over adb.
+
+## The model
+
+`TeamCode/src/main/assets/ball_model/model.tflite` is FTC 8565's [`replitedet-s0p5`](https://huggingface.co/ftc8565/replitedet-s0p5) detector (Apache 2.0, licence alongside). The file is byte-for-byte the published one. 8565 trained it on their own photos of pollen and nectar plus rendered BIOBUZZ scenes; their model card has the details.
+
+### Measured here
+
+Scored on BlueDarkUP's [FTC-BioBuzz](https://universe.roboflow.com/bluedarkup/ftc-biobuzz-6vjbl) set (v1, MIT licence): 3,340 labelled frames from another team's robot camera on a different field, which were not in the model's training. The set's other 15,928 files are altered copies of these frames, so they are left out. Confidence 0.45, as on the robot. A box counts as right when it overlaps a labelled ball of the same colour by half or more.
+
+| Ball | Real balls | Found | Boxes that were right |
+|---|---|---|---|
+| Pollen | 17,675 | 85% | 97% |
+| Red nectar | 3,435 | 72% | 99% |
+| Blue nectar | 2,661 | 89% | 97% |
+
+Pollen found, by how big the ball looks in the 320 px frame the model sees:
+
+| Ball size | Pollen found |
+|---|---|
+| Over 45 px (close) | 98% |
+| 28 to 45 px | 96% |
+| 18 to 28 px | 88% |
+| Under 18 px (far) | 52% |
+
+What this means for the auto: it rarely chases something that is not a ball, it is reliable on close and mid-range balls, and it misses about half of the far ones until the robot gets closer.
+
+Limits of this measurement: the frames are consecutive video from one camera on one field, and Roboflow stretched them from 16:9 to square. Two smaller sets of phone photos from other fields scored lower (pollen found 74% and 63%), but their labels are loose or missing in places, so those numbers understate the model. None of this is our camera at our height.
+
+### Training it on our own pictures
+
+1. Save photos with A in `Ball Vision Test`, across the field and in venue lighting.
+2. `pull_from_robot.sh` copies them to a computer.
+3. `make_dataset.py` keeps the distinct frames and draws first-guess boxes with the current model.
+4. Fix the boxes by hand (Roboflow works), train, and export a TFLite model.
+5. `score_model.py` scores the new model against the old one on the labelled set before it goes on the robot.
+
+Match video from the stands is not useful for this: the view is nothing like a camera 7 in off the floor.
+
+## Settings worth knowing
+
+All in `BallVisionConfig`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `USE_FLOWERS` | on | Collect from the flowers after the garden. |
+| `GARDEN_FIRST` | on | Garden before chasing seen balls. |
+| `BASELINE_WITHOUT_CAMERA` | on | Run the Full Auto routine if the camera is not working at the start. |
+| `TRY_OTHER_SIDES` | off | Take balls beside the hive wall from another side. Off because the robot touched the wall in about 6 simulated autos out of 10. |
+| `TELEOP_ASSIST` | on | The A and D-pad up assists in teleop. |
+| `DRIVE_SPEED`, `SHOOT_SECONDS`, `SPARE_SECONDS` | 30 in/s, 4 s, 2 s | The time plan. These are cautious guesses: time real drives and correct them. |
+
+## Known risks
+
+- **The time plan is guessed**, as above. Too optimistic and the robot will not park; too cautious and it skips the flower.
+- **The robot's corners reach further than the planner's 11.4 in margin** (about 14.0 in from centre), so it can clip the hive wall when a ball sits close to it.
+- **The model's accuracy is measured on another team's camera, not ours**, and the simulator's camera is pretend. How well it finds balls through our webcam is still unknown.
+
+## Changes to existing team files
+
+- `AutoBase`: a few fields made visible to subclasses, `getGardenUntilQuiet()` added, cycle timing added. `getGardenUntilFull()` is unchanged.
+- `FullAutoRed` / `FullAutoBlue`: the team's newest routine moved into `Baseline`, with the same steps.
+- `Drivetrain`: `pathLength()` added.
+- `CompTeleOpBase`: the driver assist and cycle timing added. The team's buttons are unchanged.
+- `build.dependencies.gradle`: TensorFlow Lite added.
+
+## Running things
+
+Browser simulator, from the repo root, then open http://localhost:8791:
+
+```bash
+python3 -m http.server 8791 --directory simulator
+```
+
+Browser simulator tests (23):
+
+```bash
+cd simulator && node --test
+```
+
+Robot code tests, once `AutoOffsets` is in place (without it the project does not compile):
+
+```bash
+./gradlew :TeamCode:testDebugUnitTest --tests "*.auto.*" --tests "*.robot.*" --tests "*.tests.*SimulationTest"
+```
+
+Many of these play matches in real time, so the run takes 10 minutes or more. Don't run every test at once: the team's `SimTest` opens a window and waits for a driver.
+
+---
+
+# FTC SDK readme
+
 ## NOTICE
 
 This repository contains the public FTC SDK for the BIOBUZZ (2026-2027) competition season.

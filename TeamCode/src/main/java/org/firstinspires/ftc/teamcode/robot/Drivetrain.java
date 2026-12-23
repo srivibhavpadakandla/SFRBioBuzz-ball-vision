@@ -80,6 +80,20 @@ public class Drivetrain {
         }
         return path(paths.toArray(new Path[0]));
     }
+
+    /** Inches the planner's route from start to end is long, or infinity if it finds none. */
+    public double pathLength(Pose start, Pose end, BassPlanner planner) {
+        planner.findPath(new Node2D(start.x(), start.y()), new Node2D(end.x(), end.y()), follower.pose().heading());
+        List<Node2D> pts = planner.getResultList();
+        if (pts.size() < 2) {
+            return Double.POSITIVE_INFINITY;
+        }
+        double length = 0;
+        for (int i = 0; i < pts.size() - 1; ++i) {
+            length += Math.hypot(pts.get(i + 1).x - pts.get(i).x, pts.get(i + 1).y - pts.get(i).y);
+        }
+        return length;
+    }
     private Pose nodeToPose(Node2D node) {
         return p.of(node.x, node.y, follower.pose().heading());
     }

@@ -79,3 +79,7 @@ lint/generated/
 lint/outputs/
 lint/tmp/
 # lint/reports/
+# Limelight backups and training footage
+limelight/backup_*.json
+limelight/training/data/
+__pycache__/
