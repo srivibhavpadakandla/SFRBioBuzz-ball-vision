@@ -2,7 +2,7 @@
 
 This adds version 1 (one op mode that collects balls by sight and shoots them at the hive), a camera-guided autonomous, a driver assist, test OpModes and two simulators to the team's robot code. The FTC SDK's own readme follows at the bottom, unchanged.
 
-**Status: nothing here has run on this year's robot.** Its tests pass, and it has been played in simulators whose physics and timings are partly guesses. The vision autos are named "(untested)" for that reason. It does not build as cloned until one missing file is added (see "Before it can run on the robot"). The ball detector is FTC 8565's trained model, unchanged. On 3,340 pictures from another team's robot camera it found 85% of the pollen, but it has not been checked through our own camera.
+**Status: nothing here has run on this year's robot.** Its tests pass, and it has been played in simulators whose physics and timings are partly guesses. The vision autos are named "(untested)" for that reason. It builds as cloned, without the Pinpoint tuner and four others (see "Before it can run on the robot"). The ball detector is FTC 8565's trained model, unchanged. On 3,340 pictures from another team's robot camera it found 85% of the pollen, but it has not been checked through our own camera.
 
 ## Version 1
 
@@ -94,7 +94,7 @@ With flowers on, the auto ends at about 25 s and parked in every run. A robot wi
 
 ## Before it can run on the robot
 
-1. **Add the missing file.** The five tuners in `pedro/procedures` use an `AutoOffsets` class that is not in the repo, so it does not build as cloned. Whoever has `AutoOffsets.java` needs to commit it. The builds and tests here left `pedro/procedures` and `pedro/Tuning.java` out, which `scripts/v1-sim.sh` does by itself.
+1. **Add `AutoOffsets.java` if you need to tune the Pinpoint.** Five of Pedro's tuners (Pinpoint, OctoQuad, OTOS, Two Wheel and Three Wheel IMU) use that file and it is not in this repo, so `TeamCode/build.gradle` leaves them out. It is in Pedro's [Quickstart](https://github.com/Pedro-Pathing/Quickstart/tree/master/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/pedro/procedures). Put it in `pedro/procedures` and the five come back by themselves. The Mecanum and Foresight tuners and the Pedro tests are not affected.
 2. **Mount the webcam** and name it `logitech`. Suggested from the CAD: 7 in up, 10 in ahead of the robot's centre, tilted 20° down.
 3. **Measure it.** Put the height, forward and left distances in `BallVisionConfig` (`CAMERA_HEIGHT`, `CAMERA_FORWARD`, `CAMERA_LEFT`). Until these are set, ball positions stay off and the vision auto behaves like `Full Auto`.
 4. **Find the tilt.** In `Ball Vision Test`, put one ball 30 in straight ahead and press X. Copy the two numbers it shows into `BallVisionConfig`.
@@ -178,6 +178,8 @@ All in `BallVisionConfig`.
 - `FullAutoRed` / `FullAutoBlue`: the team's newest routine moved into `Baseline`, with the same steps.
 - `Drivetrain`: `pathLength()` added.
 - `CompTeleOpBase`: the driver assist and cycle timing added. The team's buttons are unchanged.
+- `Tuning`: the Pinpoint tuner moved to its own file, `PinpointTuning`, so that it can be left out by itself.
+- `TeamCode/build.gradle`: leaves out the five tuners while `AutoOffsets.java` is missing.
 - `build.dependencies.gradle`: TensorFlow Lite added.
 
 ## Running things
@@ -194,7 +196,7 @@ Browser simulator tests (23):
 cd simulator && node --test
 ```
 
-Robot code tests, once `AutoOffsets` is in place (without it the project does not compile):
+Robot code tests:
 
 ```bash
 ./gradlew :TeamCode:testDebugUnitTest --tests "*.auto.*" --tests "*.robot.*" --tests "*.tests.*SimulationTest"

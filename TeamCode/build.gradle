@@ -38,6 +38,18 @@ android {
     packagingOptions {
         jniLibs.useLegacyPackaging true
     }
+
+    // Five Pedro tuners need Pedro's AutoOffsets.java, which is missing from this repo. They are left out so that
+    // the rest builds, and come back by themselves once the file is in pedro/procedures.
+    if (!file('src/main/java/org/firstinspires/ftc/teamcode/pedro/procedures/AutoOffsets.java').exists()) {
+        logger.warn('Leaving out the Pinpoint tuner and four others: pedro/procedures/AutoOffsets.java is missing.')
+        sourceSets.main.java.exclude '**/pedro/PinpointTuning.java',
+                '**/pedro/procedures/PinpointTuner.java',
+                '**/pedro/procedures/OctoQuadTuner.java',
+                '**/pedro/procedures/OTOSTuner.java',
+                '**/pedro/procedures/ThreeWheelIMUTuner.java',
+                '**/pedro/procedures/TwoWheelTuner.java'
+    }
 }
 
 dependencies {
